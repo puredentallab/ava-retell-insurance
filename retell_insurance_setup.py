@@ -1,0 +1,522 @@
+#!/usr/bin/env python3
+"""Pure Dental insurance voice agent on Retell - v1 setup (general Q&A + message-taking).
+
+Stdlib only. Reads the agent prompt from insurance_agent_prompt.md next to this file.
+Writes created IDs to retell_insurance_state.json next to this file.
+
+Environment:
+  RETELL_API_KEY        required
+  RETELL_KB_ID          required for create  (the id printed by create-kb, after the insurance
+                                              Google Doc has been added to it in the dashboard)
+  RETELL_VOICE_ID       optional for create (default CURRENT_VOICE, retell-Kate; never sent by update-agent)
+  RETELL_WEBHOOK_URL    optional  (public voice-hooks URL; if unset the account-level webhook applies)
+  RETELL_MODEL          optional  (default gpt-4.1; Claude models are refused by design)
+
+Profiles (--profile, default prod):
+  prod   the insurance agent: retell_insurance_state.json + insurance_agent_prompt.md,
+         named AGENT_NAME. Unchanged from before --profile existed.
+  dev    the front-desk dev agent: retell_dev_state.json + front_desk_prompt.md, named
+         "PD Front Desk v2 (dev)", voice retell-Kate, same KB and settings as prod.
+         It never sends webhooks anywhere real: its agent-level webhook_url is
+         DEV_WEBHOOK_SINK (an RFC 2606 .invalid host that cannot resolve). Retell
+         ignores the account-level webhook for an agent that has its own webhook_url,
+         so dev calls reach neither voice-hooks nor any account-level webhook.
+         RETELL_WEBHOOK_URL is ignored for dev. RETELL_KB_ID defaults to prod's kb_id.
+
+Usage: retell_insurance_setup.py [--profile prod|dev] <command>
+
+Commands:
+  preflight       check the key, list existing agents and their voices, check the KB status
+  create-kb       create the knowledge base with single-chunk settings and one seed text source
+                  (Retell refuses a KB with no source; run once, first)
+  delete-seed     delete the seed source from RETELL_KB_ID and print the remaining sources
+  create         create the Retell LLM and the agent (refuses if a state file already exists,
+                  or if the KB still holds the seed source or has no other source)
+  update-prompt   push the current insurance_agent_prompt.md to the existing LLM
+  update-agent    push post-call fields, pronunciation dictionary and boosted keywords
+                  to the existing agent (never creates one)
+  show            read the LLM and agent back from Retell and print what is actually there
+"""
+import json
+import os
+import pathlib
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = "https://api.retellai.com"
+HERE = pathlib.Path(__file__).resolve().parent
+STATE = HERE / "retell_insurance_state.json"
+PROMPT = HERE / "insurance_agent_prompt.md"
+PROD_STATE = STATE
+
+# Agent-level webhook for the dev profile. .invalid never resolves (RFC 2606), so
+# Retell cannot deliver anything; having it set at all is what stops the
+# account-level webhook for this agent.
+DEV_WEBHOOK_SINK = "https://dev-no-webhook.invalid/retell"
+PROFILES = {
+    "prod": {"state": "retell_insurance_state.json", "prompt": "insurance_agent_prompt.md",
+             "agent_name": "PD Insurance QA v1 (test)", "voice": "retell-Kate",
+             "webhook_sink": None},
+    "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
+            "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
+            "webhook_sink": DEV_WEBHOOK_SINK},
+}
+PROFILE = "prod"
+
+SEED_TITLE = "SEED - delete before use"
+SEED_TEXT = "Seed entry. Not insurance information."
+
+AGENT_NAME = "PD Insurance QA v1 (test)"
+BEGIN_MESSAGE = (
+    "Thank you for calling Pure Dental, home of the Four Ever Smile. "
+    "This is Ava, your virtual assistant. How may I help you?"
+)
+# The end_call tool. The previous wording ("...and the caller has nothing
+# else") let the model ask "anything else?" and hang up in the same turn.
+END_CALL_TOOL = {
+    "type": "end_call",
+    "name": "end_call",
+    "description": "End the call in the same turn as your closing statement, which ends with "
+                   "Goodbye. Never call this in a turn that contains a question, and never "
+                   "while the caller has asked you to hold.",
+}
+# 2 minutes: callers go to find their insurance card. Reminder settings are
+# Retell's (not set by this script); `show` prints them.
+END_CALL_AFTER_SILENCE_MS = 120000
+
+POST_CALL_FIELDS = [
+    {"type": "boolean", "name": "message_taken",
+     "description": "True if the agent took a callback message for anyone: the insurance team, the treatment coordinator or the surgical coordinator."},
+    {"type": "string", "name": "caller_name",
+     "description": "Caller's full name as given on the call. Empty if not given."},
+    {"type": "string", "name": "callback_number",
+     "description": "Callback phone number confirmed on the call, digits only. Empty if not given."},
+    {"type": "string", "name": "office",
+     "description": "Pure Dental office the caller named (Hauppauge, Manorville, Garden City, "
+                    "Wading River, Totowa). Empty if not given."},
+    {"type": "string", "name": "carrier",
+     "description": "Insurance carrier or plan the caller asked about. Empty if none."},
+    {"type": "string", "name": "employer_or_union",
+     "description": "Employer or union the caller's plan comes through, if given. Empty if not given."},
+    {"type": "string", "name": "group_number",
+     "description": "Group number from the caller's insurance card, if given. Empty if not given."},
+    {"type": "string", "name": "card_provider_phone",
+     "description": "Provider phone number printed on the caller's insurance card, digits only, "
+                    "if given. Empty if not given."},
+    {"type": "enum", "name": "callback_preference", "choices": ["text", "call", "not_asked"],
+     "description": "Whether the caller prefers a text or a call back."},
+    {"type": "enum", "name": "message_for",
+     "choices": ["insurance_team", "treatment_coordinator", "surgical_coordinator", "none"],
+     "description": "Who the message is for. insurance_team: any question about insurance, "
+                    "including what insurance will cover for any treatment, implants included. "
+                    "surgical_coordinator: cost or treatment plan questions about a Four Ever "
+                    "Smile or full-arch treatment the caller confirmed. treatment_coordinator: "
+                    "cost or treatment plan questions about any other treatment, including a "
+                    "single implant, crown or veneer. none: no message was taken."},
+    {"type": "string", "name": "insurance_question",
+     "description": "The caller's question in one or two sentences."},
+    {"type": "boolean", "name": "answered_from_knowledge_base",
+     "description": "True if the agent gave a substantive answer to the insurance question, "
+                    "false if it said it did not have the information."},
+]
+
+
+# Supported for Retell Platform voices (the current voice, retell-Kate, is one): IPA and CMU, per
+# docs.retellai.com/build/add-pronunciation. The array REPLACES the agent's dictionary.
+PRONUNCIATION_DICTIONARY = [
+    {"word": "Hauppauge", "alphabet": "ipa", "phoneme": "ˈhɔːpɒɡ"},
+    {"word": "Manorville", "alphabet": "ipa", "phoneme": "ˈmænərvɪl"},
+    {"word": "Totowa", "alphabet": "ipa", "phoneme": "ˈtoʊtəwə"},
+]
+# The agent's voice, chosen in the dashboard (changed from retell-Brynne to
+# retell-Kate on purpose, 2026-11-12). Recorded here only: update-agent never
+# sends a voice, and create uses it as the default for RETELL_VOICE_ID.
+CURRENT_VOICE = "retell-Kate"
+# Speech-to-text: "accurate" over the default "fast" (latency). vocab_specialization
+# and denoising_mode are deliberately NOT set (Retell defaults apply).
+STT_MODE = "accurate"
+BOOSTED_KEYWORDS = ["Pure Dental", "Four Ever Smile", "Hauppauge", "Manorville",
+                    "Wading River", "Garden City", "Totowa",
+                    "crown", "veneers", "implant", "dentures", "bridge", "filling",
+                    "root canal", "cleaning", "whitening"]
+
+
+def env(name, required=True, default=None):
+    val = os.environ.get(name, default)
+    if required and not val:
+        sys.exit(f"missing environment variable {name}")
+    return val
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(
+        API + path,
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={
+            "Authorization": f"Bearer {env('RETELL_API_KEY')}",
+            "Content-Type": "application/json",
+            "User-Agent": "pd-retell-insurance-setup/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        sys.exit(f"{method} {path} -> HTTP {e.code}: {e.read().decode(errors='replace')}")
+    except urllib.error.URLError as e:
+        sys.exit(f"{method} {path} -> network error: {e.reason}")
+
+
+def model():
+    m = env("RETELL_MODEL", required=False, default="gpt-4.1")
+    if m.lower().startswith("claude"):
+        sys.exit("refusing a Claude model: platform rule (PHI never reaches Claude) "
+                 "applies to this agent from v1 so phase 2 needs no model swap")
+    return m
+
+
+def load_state():
+    if not STATE.exists():
+        sys.exit(f"no state file at {STATE}; run create first")
+    return json.loads(STATE.read_text())
+
+
+def is_seed(src):
+    return src.get("type") == "text" and src.get("title") == SEED_TITLE
+
+
+def print_sources(sources):
+    if not sources:
+        print("  (no sources)")
+    for s in sources:
+        label = s.get("title") or s.get("filename") or s.get("file_name") or s.get("url")
+        print(f"  source_id={s.get('source_id')} type={s.get('type')} name={label!r}"
+              + ("  <- SEED" if is_seed(s) else ""))
+
+
+def kb_status(kb_id):
+    kb = call("GET", f"/get-knowledge-base/{kb_id}")
+    sources = kb.get("knowledge_base_sources") or []
+    print(f"KB {kb_id}: name={kb.get('knowledge_base_name')!r} status={kb.get('status')} "
+          f"auto_refresh={kb.get('enable_auto_refresh')} "
+          f"max_chunk_size={kb.get('max_chunk_size')} min_chunk_size={kb.get('min_chunk_size')} "
+          f"sources={len(sources)}")
+    print_sources(sources)
+    return kb
+
+
+def list_agents():
+    """POST /v2/list-agents (GET /list-agents was removed 2026-07-31). Results are under
+    `items`; paginate while has_more. `limit` and `pagination_key` are QUERY parameters:
+    checked live 2026-11-18, a pagination_key in the JSON body is ignored and page 1
+    comes back again, so a body key would loop forever past one page."""
+    body = {"filter_criteria": {"channel": {"type": "string", "op": "eq", "value": "voice"}}}
+    out, key, seen = [], None, set()
+    while True:
+        q = {"limit": 1000}
+        if key:
+            q["pagination_key"] = key
+        d = call("POST", "/v2/list-agents?" + urllib.parse.urlencode(q), body)
+        if not isinstance(d, dict) or "items" not in d:
+            sys.exit("/v2/list-agents returned no 'items' - response shape changed; "
+                     "not treating this as an empty list")
+        out.extend(d.get("items") or [])
+        if not d.get("has_more"):
+            return out
+        key = d.get("pagination_key")
+        if not key:
+            sys.exit("/v2/list-agents: has_more without pagination_key")
+        if key in seen:
+            sys.exit("/v2/list-agents: pagination_key repeated - stopping rather than looping")
+        seen.add(key)
+
+
+def preflight():
+    agents = list_agents()
+    print(f"key OK - {len(agents)} voice agent(s) via POST /v2/list-agents")
+    for a in agents:
+        print(f"  agent={a.get('agent_name')!r} voice_id={a.get('voice_id')} id={a.get('agent_id')}")
+    kb_id = env("RETELL_KB_ID", required=False)
+    if kb_id:
+        kb = kb_status(kb_id)
+        sources = kb.get("knowledge_base_sources") or []
+        if kb.get("status") != "complete":
+            print("WARNING: KB status is not 'complete'")
+        if not sources:
+            print("WARNING: KB has no sources - add the Google Doc in the dashboard")
+        if any(is_seed(s) for s in sources):
+            print("WARNING: KB still holds the seed source - run delete-seed")
+        if not kb.get("enable_auto_refresh"):
+            print("WARNING: auto-refresh is off - doc edits will not sync")
+    else:
+        print("RETELL_KB_ID not set - skipping KB check")
+
+
+def create_kb():
+    """Create the KB with the largest chunk size, so the whole plan list (about 3,300
+    characters today) stays in one chunk and every answer sees the office headings.
+    Chunk sizes are immutable after creation, so they go in this request. Retell refuses a
+    KB with no source, so it is created with one seed text source; the Google Doc is added
+    in the dashboard after, then delete-seed removes the seed.
+    knowledge_base_texts is one form field holding a JSON array - the same encoding
+    retell-sdk 4.42.0 produces."""
+    boundary = "----pdretellkb7f3a9c"
+    fields = {
+        "knowledge_base_name": "PD Insurance Plans v1",
+        "enable_auto_refresh": "true",
+        "knowledge_base_texts": json.dumps([{"title": SEED_TITLE, "text": SEED_TEXT}]),
+        "max_chunk_size": "6000",
+        "min_chunk_size": "2000",
+    }
+    body = "".join(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+        for k, v in fields.items()
+    ) + f"--{boundary}--\r\n"
+    req = urllib.request.Request(
+        API + "/create-knowledge-base",
+        method="POST",
+        data=body.encode(),
+        headers={
+            "Authorization": f"Bearer {env('RETELL_API_KEY')}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "User-Agent": "pd-retell-insurance-setup/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            kb = json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        sys.exit(f"POST /create-knowledge-base -> HTTP {e.code}: {e.read().decode(errors='replace')}")
+    print(json.dumps({k: kb.get(k) for k in (
+        "knowledge_base_id", "knowledge_base_name", "status",
+        "max_chunk_size", "min_chunk_size", "enable_auto_refresh")}, indent=2))
+    print("sources:")
+    print_sources(kb.get("knowledge_base_sources") or [])
+    print("Next: add the Google Doc to this KB in the Retell dashboard, set RETELL_KB_ID, "
+          "then run delete-seed.")
+
+
+def delete_seed():
+    kb_id = env("RETELL_KB_ID")
+    kb = call("GET", f"/get-knowledge-base/{kb_id}")
+    seeds = [s for s in (kb.get("knowledge_base_sources") or []) if is_seed(s)]
+    if not seeds:
+        print("no seed source found")
+    for s in seeds:
+        call("DELETE", f"/delete-knowledge-base-source/{kb_id}/source/{s['source_id']}")
+        print(f"deleted seed source {s['source_id']}")
+    print("remaining:")
+    kb_status(kb_id)
+
+
+def create():
+    if STATE.exists():
+        sys.exit(f"{STATE} already exists - refusing to create a duplicate. "
+                 "Use update-prompt, or delete the state file deliberately.")
+    kb_id = env("RETELL_KB_ID", required=False)
+    if not kb_id and PROFILE != "prod" and PROD_STATE.exists():
+        kb_id = json.loads(PROD_STATE.read_text()).get("kb_id")
+        print(f"RETELL_KB_ID not set - using prod's KB {kb_id}")
+    if not kb_id:
+        sys.exit("missing environment variable RETELL_KB_ID")
+    voice_id = env("RETELL_VOICE_ID", required=False, default=CURRENT_VOICE)
+    if PROFILES[PROFILE]["webhook_sink"]:
+        voice_id = PROFILES[PROFILE]["voice"]  # dev: fixed, not taken from the environment
+    kb = kb_status(kb_id)
+    sources = kb.get("knowledge_base_sources") or []
+    if any(is_seed(s) for s in sources):
+        sys.exit("KB still holds the seed source - run delete-seed first")
+    if not sources:
+        sys.exit("KB has no source other than the seed - add the Google Doc first")
+    if kb.get("status") != "complete":
+        sys.exit("KB is not ready (needs status 'complete')")
+
+    llm = call("POST", "/create-retell-llm", {
+        "general_prompt": PROMPT.read_text(),
+        "begin_message": BEGIN_MESSAGE,
+        "start_speaker": "agent",
+        "model": model(),
+        "model_temperature": 0,
+        "knowledge_base_ids": [kb_id],
+        # The plan list is one small doc kept as a single chunk (see create-kb), so the
+        # threshold is low: a short question scores poorly against a whole-list chunk.
+        "kb_config": {"top_k": 3, "filter_score": 0.2},
+        "general_tools": [END_CALL_TOOL],
+    })
+    # Save the LLM id immediately so a failed agent create does not orphan it silently.
+    state = {"llm_id": llm["llm_id"], "kb_id": kb_id}
+    STATE.write_text(json.dumps(state, indent=2))
+    print(f"created LLM {llm['llm_id']}")
+
+    agent_body = {
+        "agent_name": AGENT_NAME,
+        "response_engine": {"type": "retell-llm", "llm_id": llm["llm_id"]},
+        "voice_id": voice_id,
+        "language": "en-US",
+        "post_call_analysis_data": POST_CALL_FIELDS,
+        "data_storage_setting": "everything",  # test phase only; revisit before a number is attached
+        "max_call_duration_ms": 600000,
+        "end_call_after_silence_ms": END_CALL_AFTER_SILENCE_MS,
+        "pronunciation_dictionary": PRONUNCIATION_DICTIONARY,
+        "boosted_keywords": BOOSTED_KEYWORDS,
+        "stt_mode": STT_MODE,
+    }
+    sink = PROFILES[PROFILE]["webhook_sink"]
+    webhook = env("RETELL_WEBHOOK_URL", required=False)
+    if sink:
+        agent_body["webhook_url"] = sink
+        agent_body["webhook_events"] = ["call_analyzed"]
+        print(f"{PROFILE}: webhook_url set to the sink {sink} (no webhook is delivered)")
+    elif webhook:
+        agent_body["webhook_url"] = webhook
+        agent_body["webhook_events"] = ["call_analyzed"]
+    else:
+        print("NOTE: RETELL_WEBHOOK_URL not set - the account-level webhook (if any) will receive events")
+    agent = call("POST", "/create-agent", agent_body)
+    state["agent_id"] = agent["agent_id"]
+    STATE.write_text(json.dumps(state, indent=2))
+    print(f"created agent {agent['agent_id']}")
+    show()
+
+
+def update_prompt():
+    """Push the LLM-level settings defined in this file to the EXISTING LLM:
+    the prompt file, the begin message and the end_call tool. The tool list
+    is replaced as a whole, so END_CALL_TOOL must stay the only tool here
+    unless more are added to this list."""
+    state = load_state()
+    call("PATCH", f"/update-retell-llm/{state['llm_id']}", {
+        "general_prompt": PROMPT.read_text(),
+        "begin_message": BEGIN_MESSAGE,
+        "general_tools": [END_CALL_TOOL],
+    })
+    print(f"updated prompt, begin message and end_call tool on LLM {state['llm_id']}")
+    show()
+
+
+def update_agent():
+    """Push the agent-level settings defined in this file (post-call fields,
+    pronunciation dictionary, boosted keywords, stt_mode) to the EXISTING
+    agent. Never creates an agent; the agent id comes from the state file.
+
+    NEVER touches the voice: voice_id is not in the PATCH body (the voice is
+    chosen in the dashboard - currently CURRENT_VOICE), and the voice is read
+    before and after so an unexpected change is reported loudly."""
+    state = load_state()
+    if "agent_id" not in state:
+        sys.exit("state file has no agent_id; nothing to update")
+    agent_id = state["agent_id"]
+    voice_before = call("GET", f"/get-agent/{agent_id}").get("voice_id")
+    body = {
+        "post_call_analysis_data": POST_CALL_FIELDS,
+        "pronunciation_dictionary": PRONUNCIATION_DICTIONARY,
+        "boosted_keywords": BOOSTED_KEYWORDS,
+        "stt_mode": STT_MODE,
+        "end_call_after_silence_ms": END_CALL_AFTER_SILENCE_MS,
+    }
+    if PROFILES[PROFILE]["webhook_sink"]:
+        body["webhook_url"] = PROFILES[PROFILE]["webhook_sink"]
+        body["webhook_events"] = ["call_analyzed"]
+    assert "voice_id" not in body and "voice_model" not in body
+    call("PATCH", f"/update-agent/{agent_id}", body)
+    voice_after = call("GET", f"/get-agent/{agent_id}").get("voice_id")
+    print(f"updated agent {agent_id} (voice untouched: {voice_before} -> {voice_after})")
+    if voice_after != voice_before:
+        print(f"WARNING: the voice CHANGED from {voice_before} to {voice_after}")
+    if voice_after != CURRENT_VOICE:
+        print(f"NOTE: the agent's voice is {voice_after}; this script records "
+              f"{CURRENT_VOICE} as current - update CURRENT_VOICE if that was deliberate")
+    show()
+
+
+def show():
+    state = load_state()
+    print(f"profile={PROFILE} state={STATE.name} prompt={PROMPT.name}")
+    llm = call("GET", f"/get-retell-llm/{state['llm_id']}")
+    local = PROMPT.read_text()
+    print(json.dumps({
+        "llm_id": llm.get("llm_id"),
+        "model": llm.get("model"),
+        "start_speaker": llm.get("start_speaker"),
+        "knowledge_base_ids": llm.get("knowledge_base_ids"),
+        "kb_config": llm.get("kb_config"),
+        "tools": [t.get("name") for t in (llm.get("general_tools") or [])],
+        "begin_message": llm.get("begin_message"),
+        "begin_message_matches_local": llm.get("begin_message") == BEGIN_MESSAGE,
+        "end_call_description": next((t.get("description") for t in (llm.get("general_tools") or [])
+                                      if t.get("name") == "end_call"), None),
+        "end_call_matches_local": next((t.get("description") for t in (llm.get("general_tools") or [])
+                                        if t.get("name") == "end_call"), None) == END_CALL_TOOL["description"],
+        "prompt_matches_local_file": llm.get("general_prompt") == local,
+        "prompt_chars": len(llm.get("general_prompt") or ""),
+    }, indent=2))
+    if "agent_id" in state:
+        a = call("GET", f"/get-agent/{state['agent_id']}")
+        print(json.dumps({
+            "agent_id": a.get("agent_id"),
+            "agent_name": a.get("agent_name"),
+            "response_engine": a.get("response_engine"),
+            "voice_id": a.get("voice_id"),
+            "webhook_url": a.get("webhook_url"),
+            "webhook_events": a.get("webhook_events"),
+            "data_storage_setting": a.get("data_storage_setting"),
+            "post_call_fields": [f.get("name") for f in (a.get("post_call_analysis_data") or [])],
+            "message_for_choices": next((f.get("choices") for f in (a.get("post_call_analysis_data") or [])
+                                         if f.get("name") == "message_for"), None),
+            "post_call_fields_match_local": (a.get("post_call_analysis_data") or []) == POST_CALL_FIELDS,
+            "pronunciation_dictionary": a.get("pronunciation_dictionary"),
+            "boosted_keywords": a.get("boosted_keywords"),
+            # Speech-to-text settings, read-only here (not set by this script):
+            "stt_mode": a.get("stt_mode"),
+            "end_call_after_silence_ms": a.get("end_call_after_silence_ms"),
+            # Reminder settings, read-only here (not set by this script):
+            "reminder_trigger_ms": a.get("reminder_trigger_ms"),
+            "reminder_max_count": a.get("reminder_max_count"),
+            "custom_stt_config": a.get("custom_stt_config"),
+            "vocab_specialization": a.get("vocab_specialization"),
+            "denoising_mode": a.get("denoising_mode"),
+            "is_published": a.get("is_published"),
+            "version": a.get("version"),
+        }, indent=2, ensure_ascii=False))
+        sink = PROFILES[PROFILE]["webhook_sink"]
+        if sink:
+            ok = a.get("webhook_url") == sink
+            print(f"dev webhook check: webhook_url is the sink: {ok}"
+                  + ("" if ok else "  <-- WARNING: this agent may deliver webhooks"))
+    kb_status(state["kb_id"])
+
+
+COMMANDS = {"preflight": preflight, "create-kb": create_kb, "delete-seed": delete_seed,
+            "create": create, "update-prompt": update_prompt, "update-agent": update_agent,
+            "show": show}
+
+def set_profile(name):
+    global PROFILE, STATE, PROMPT, AGENT_NAME
+    if name not in PROFILES:
+        sys.exit(f"unknown profile {name!r}; choose from {', '.join(PROFILES)}")
+    p = PROFILES[name]
+    PROFILE = name
+    STATE = HERE / p["state"]
+    PROMPT = HERE / p["prompt"]
+    AGENT_NAME = p["agent_name"]
+    if not PROMPT.exists():
+        sys.exit(f"prompt file {PROMPT} does not exist")
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    profile = "prod"
+    if args[:1] == ["--profile"] and len(args) >= 2:
+        profile, args = args[1], args[2:]
+    elif args[:1] and args[0].startswith("--profile="):
+        profile, args = args[0].split("=", 1)[1], args[1:]
+    if len(args) != 1 or args[0] not in COMMANDS:
+        sys.exit(__doc__)
+    if profile != "prod" and args[0] in ("create-kb", "delete-seed"):
+        sys.exit(f"{args[0]} manages the shared KB; run it without --profile")
+    set_profile(profile)
+    COMMANDS[args[0]]()
