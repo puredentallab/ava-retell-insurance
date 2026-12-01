@@ -58,10 +58,15 @@ DEV_WEBHOOK_SINK = "https://dev-no-webhook.invalid/retell"
 PROFILES = {
     "prod": {"state": "retell_insurance_state.json", "prompt": "insurance_agent_prompt.md",
              "agent_name": "PD Insurance QA v1 (test)", "voice": "retell-Kate",
-             "webhook_sink": None},
+             "webhook_sink": None,
+             # Retell deletes ITS stored recordings/transcripts/logs about this many days
+             # after the call starts (daily job). The receiver downloads the recording and
+             # archives it to Drive within minutes of call_analyzed, so this does not
+             # touch our copy. None = leave the agent's setting alone.
+             "retention_days": 30},
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
-            "webhook_sink": DEV_WEBHOOK_SINK},
+            "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None},
 }
 PROFILE = "prod"
 
@@ -365,6 +370,8 @@ def create():
         "boosted_keywords": BOOSTED_KEYWORDS,
         "stt_mode": STT_MODE,
     }
+    if PROFILES[PROFILE]["retention_days"] is not None:
+        agent_body["data_storage_retention_days"] = PROFILES[PROFILE]["retention_days"]
     sink = PROFILES[PROFILE]["webhook_sink"]
     webhook = env("RETELL_WEBHOOK_URL", required=False)
     if sink:
@@ -418,6 +425,8 @@ def update_agent():
         "stt_mode": STT_MODE,
         "end_call_after_silence_ms": END_CALL_AFTER_SILENCE_MS,
     }
+    if PROFILES[PROFILE]["retention_days"] is not None:
+        body["data_storage_retention_days"] = PROFILES[PROFILE]["retention_days"]
     if PROFILES[PROFILE]["webhook_sink"]:
         body["webhook_url"] = PROFILES[PROFILE]["webhook_sink"]
         body["webhook_events"] = ["call_analyzed"]
@@ -464,6 +473,7 @@ def show():
             "webhook_url": a.get("webhook_url"),
             "webhook_events": a.get("webhook_events"),
             "data_storage_setting": a.get("data_storage_setting"),
+            "data_storage_retention_days": a.get("data_storage_retention_days"),
             "post_call_fields": [f.get("name") for f in (a.get("post_call_analysis_data") or [])],
             "message_for_choices": next((f.get("choices") for f in (a.get("post_call_analysis_data") or [])
                                          if f.get("name") == "message_for"), None),
