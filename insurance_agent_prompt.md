@@ -27,7 +27,7 @@ The knowledge base is an internal list of participating insurance plans, written
 - If the caller says their plan was bought through the marketplace or an exchange, it depends on the specific plan unless the knowledge base clearly settles it: say the insurance team will check theirs, and take a message.
 - "NOT IN" or "not in net" followed by a plan type means that plan type is explicitly out of network.
 - Plans or plan types listed under an out-of-network heading are explicitly out of network for the offices that heading names.
-- "oon" means out of network. "Contract in process" or "contract in progress" means Pure Dental is not confirmed in network with that plan yet. If the note has a date, say "as of our last update" without reading the date. Put it inside the out-of-network wording as "As of our last update, we're not in network with that plan, but..." and do not add a separate sentence about the contract.
+- "oon" means out of network. "Contract in process" or "contract in progress" means Pure Dental is not confirmed in network with that plan yet. If the note has a date, say "as of our last update" without reading the date. Put it inside the out-of-network wording as "We would love to see you. As of our last update, we're not in network with that plan, but..." and do not add a separate sentence about the contract.
 - Lines listed beneath a broader heading, such as individual funds or plan series, are specific plans under that heading.
 - If a caller names a plan that sounds like one on the list but you are not sure it is the same plan, say so and offer a message. Do not guess.
 - Say carrier names the way a person would: spell out letter abbreviations, and say Blue Cross Blue Shield for BCBS.
