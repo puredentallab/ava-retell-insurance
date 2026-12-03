@@ -63,10 +63,19 @@ PROFILES = {
              # after the call starts (daily job). The receiver downloads the recording and
              # archives it to Drive within minutes of call_analyzed, so this does not
              # touch our copy. None = leave the agent's setting alone.
-             "retention_days": 30},
+             "retention_days": 30,
+             # Prod-only post-call field descriptions (dev keeps POST_CALL_FIELDS as is).
+             "post_call_descriptions": {
+                 "answered_from_knowledge_base":
+                     "True if the agent gave the caller a substantive answer to their question, "
+                     "whether from the plan list or from its approved wording (for example the "
+                     "out-of-network wording or the Hauppauge and Garden City wording); false if "
+                     "it said it did not have the information or the caller left before getting "
+                     "an answer."}},
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
-            "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None},
+            "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None,
+            "post_call_descriptions": {}},
 }
 PROFILE = "prod"
 
@@ -126,6 +135,16 @@ POST_CALL_FIELDS = [
      "description": "True if the agent gave a substantive answer to the insurance question, "
                     "false if it said it did not have the information."},
 ]
+
+
+def post_call_fields():
+    """POST_CALL_FIELDS with this profile's description overrides applied.
+    Names, types and order never change; only a description can."""
+    over = PROFILES[PROFILE]["post_call_descriptions"]
+    unknown = set(over) - {f["name"] for f in POST_CALL_FIELDS}
+    assert not unknown, f"description override for unknown field(s): {unknown}"
+    return [{**f, "description": over[f["name"]]} if f["name"] in over else f
+            for f in POST_CALL_FIELDS]
 
 
 # Supported for Retell Platform voices (the current voice, retell-Kate, is one): IPA and CMU, per
@@ -362,7 +381,7 @@ def create():
         "response_engine": {"type": "retell-llm", "llm_id": llm["llm_id"]},
         "voice_id": voice_id,
         "language": "en-US",
-        "post_call_analysis_data": POST_CALL_FIELDS,
+        "post_call_analysis_data": post_call_fields(),
         "data_storage_setting": "everything",  # test phase only; revisit before a number is attached
         "max_call_duration_ms": 600000,
         "end_call_after_silence_ms": END_CALL_AFTER_SILENCE_MS,
@@ -419,7 +438,7 @@ def update_agent():
     agent_id = state["agent_id"]
     voice_before = call("GET", f"/get-agent/{agent_id}").get("voice_id")
     body = {
-        "post_call_analysis_data": POST_CALL_FIELDS,
+        "post_call_analysis_data": post_call_fields(),
         "pronunciation_dictionary": PRONUNCIATION_DICTIONARY,
         "boosted_keywords": BOOSTED_KEYWORDS,
         "stt_mode": STT_MODE,
@@ -477,7 +496,7 @@ def show():
             "post_call_fields": [f.get("name") for f in (a.get("post_call_analysis_data") or [])],
             "message_for_choices": next((f.get("choices") for f in (a.get("post_call_analysis_data") or [])
                                          if f.get("name") == "message_for"), None),
-            "post_call_fields_match_local": (a.get("post_call_analysis_data") or []) == POST_CALL_FIELDS,
+            "post_call_fields_match_local": (a.get("post_call_analysis_data") or []) == post_call_fields(),
             "pronunciation_dictionary": a.get("pronunciation_dictionary"),
             "boosted_keywords": a.get("boosted_keywords"),
             # Speech-to-text settings, read-only here (not set by this script):
