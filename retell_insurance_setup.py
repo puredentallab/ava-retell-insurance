@@ -71,11 +71,32 @@ PROFILES = {
                      "whether from the plan list or from its approved wording (for example the "
                      "out-of-network wording or the Hauppauge and Garden City wording); false if "
                      "it said it did not have the information or the caller left before getting "
-                     "an answer."}},
+                     "an answer.",
+                 "message_taken":
+                     "True whenever the agent collected the caller's details for a follow-up "
+                     "(at least a name or a callback number), for anyone: the insurance team, "
+                     "the treatment coordinator or the surgical coordinator. False if no details "
+                     "were collected.",
+                 "message_for":
+                     "Who the message is for. insurance_team: any question about insurance, "
+                     "including what insurance will cover for any treatment, implants included, "
+                     "except from callers at the Hauppauge or Garden City office. "
+                     "surgical_coordinator: any insurance question from a caller at the "
+                     "Hauppauge or Garden City office, and cost or treatment plan questions about "
+                     "a Four Ever Smile or full-arch treatment the caller confirmed. "
+                     "treatment_coordinator: cost or treatment plan questions about any other "
+                     "treatment, including a single implant, crown or veneer. none: no message "
+                     "was taken."},
+             # Prod-only fields, each inserted right after the named existing field.
+             "post_call_extra": [
+                 ("callback_number",
+                  {"type": "string", "name": "date_of_birth",
+                   "description": "Caller's date of birth as given and confirmed on the call, "
+                                  "as MM/DD/YYYY. Empty if not given."})]},
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None,
-            "post_call_descriptions": {}},
+            "post_call_descriptions": {}, "post_call_extra": []},
 }
 PROFILE = "prod"
 
@@ -138,13 +159,19 @@ POST_CALL_FIELDS = [
 
 
 def post_call_fields():
-    """POST_CALL_FIELDS with this profile's description overrides applied.
-    Names, types and order never change; only a description can."""
+    """POST_CALL_FIELDS with this profile's description overrides applied and
+    its extra fields inserted. Existing names, types and order never change."""
     over = PROFILES[PROFILE]["post_call_descriptions"]
-    unknown = set(over) - {f["name"] for f in POST_CALL_FIELDS}
-    assert not unknown, f"description override for unknown field(s): {unknown}"
-    return [{**f, "description": over[f["name"]]} if f["name"] in over else f
-            for f in POST_CALL_FIELDS]
+    extra = PROFILES[PROFILE]["post_call_extra"]
+    names = [f["name"] for f in POST_CALL_FIELDS]
+    unknown = (set(over) | {after for after, _ in extra}) - set(names)
+    assert not unknown, f"override or anchor for unknown field(s): {unknown}"
+    assert not {f["name"] for _, f in extra} & set(names), "extra field name already exists"
+    out = []
+    for f in POST_CALL_FIELDS:
+        out.append({**f, "description": over[f["name"]]} if f["name"] in over else f)
+        out.extend(x for after, x in extra if after == f["name"])
+    return out
 
 
 # Supported for Retell Platform voices (the current voice, retell-Kate, is one): IPA and CMU, per
