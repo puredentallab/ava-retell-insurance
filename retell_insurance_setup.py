@@ -83,6 +83,10 @@ PROFILES = {
                      "(at least a name or a callback number), for anyone: the insurance team, "
                      "the treatment coordinator or the surgical coordinator. False if no details "
                      "were collected.",
+                 "callback_preference":
+                     "Whether the caller prefers a text or a call back. An answer to the "
+                     "text-or-call question that was transcribed as 'next' counts as text. "
+                     "not_asked only if the question was never asked.",
                  "message_for":
                      "Who the message is for. insurance_team: any question about insurance, "
                      "including what insurance will cover for any treatment, implants included, "
@@ -101,7 +105,9 @@ PROFILES = {
                  ("callback_number",
                   {"type": "string", "name": "date_of_birth",
                    "description": "Caller's date of birth as given and confirmed on the call, "
-                                  "as MM/DD/YYYY. Empty if not given."})]},
+                                  "as MM/DD/YYYY. Empty if not given, if the agent refused it, "
+                                  "if the caller did not confirm it, or if its year is the current "
+                                  "year or later."})]},
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None,
