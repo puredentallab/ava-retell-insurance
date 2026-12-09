@@ -64,6 +64,13 @@ PROFILES = {
              # archives it to Drive within minutes of call_analyzed, so this does not
              # touch our copy. None = leave the agent's setting alone.
              "retention_days": 30,
+             # LLM model, as live since 2026-12-09 13:33 ET (set in the dashboard).
+             # model_config.primary per Retell's 01/31/2027 notice that retires the
+             # top-level "model". Used by create only; update-prompt never sends it,
+             # and show compares it. None = the legacy RETELL_MODEL path (dev).
+             "model_config": {"type": "cascading",
+                              "primary": {"model": "tell-1", "tier": "standard"},
+                              "temperature": 0},
              # Retell LLM default_dynamic_variables: used when a call does not fill the
              # variable. On a web call there is no caller number, so {{user_number}} reads
              # "unavailable" instead of raw braces (Ava once invented a number there).
@@ -110,7 +117,7 @@ PROFILES = {
                                   "year or later."})]},
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
-            "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None,
+            "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None, "model_config": None,
             "default_dynamic_variables": None,
             "post_call_descriptions": {}, "post_call_extra": [], "boosted_extra": []},
 }
@@ -244,6 +251,17 @@ def model():
         sys.exit("refusing a Claude model: platform rule (PHI never reaches Claude) "
                  "applies to this agent from v1 so phase 2 needs no model swap")
     return m
+
+
+def model_fields():
+    """Create-time model settings: the profile's model_config, or the legacy
+    top-level model (RETELL_MODEL, default gpt-4.1) at temperature 0."""
+    mc = PROFILES[PROFILE]["model_config"]
+    if mc is None:
+        return {"model": model(), "model_temperature": 0}
+    if str(mc["primary"]["model"]).lower().startswith("claude"):
+        sys.exit("refusing a Claude model: platform rule (PHI never reaches Claude)")
+    return {"model_config": mc}
 
 
 def load_state():
@@ -406,8 +424,7 @@ def create():
         "general_prompt": PROMPT.read_text(),
         "begin_message": BEGIN_MESSAGE,
         "start_speaker": "agent",
-        "model": model(),
-        "model_temperature": 0,
+        **model_fields(),
         "knowledge_base_ids": [kb_id],
         # The plan list is one small doc kept as a single chunk (see create-kb), so the
         # threshold is low: a short question scores poorly against a whole-list chunk.
@@ -527,6 +544,10 @@ def show():
     print(json.dumps({
         "llm_id": llm.get("llm_id"),
         "model": llm.get("model"),
+        "model_config": llm.get("model_config"),
+        "model_matches_local": (llm.get("model_config") == PROFILES[PROFILE]["model_config"])
+            if PROFILES[PROFILE]["model_config"] is not None
+            else llm.get("model") == env("RETELL_MODEL", required=False, default="gpt-4.1"),
         "start_speaker": llm.get("start_speaker"),
         "knowledge_base_ids": llm.get("knowledge_base_ids"),
         "kb_config": llm.get("kb_config"),
