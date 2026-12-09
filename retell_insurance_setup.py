@@ -64,6 +64,12 @@ PROFILES = {
              # archives it to Drive within minutes of call_analyzed, so this does not
              # touch our copy. None = leave the agent's setting alone.
              "retention_days": 30,
+             # Retell LLM default_dynamic_variables: used when a call does not fill the
+             # variable. On a web call there is no caller number, so {{user_number}} reads
+             # "unavailable" instead of raw braces (Ava once invented a number there).
+             # The prompt allows the caller-ID line only for +1 and exactly 10 digits.
+             # None = leave the LLM's setting alone.
+             "default_dynamic_variables": {"user_number": "unavailable"},
              # Prod-only post-call field descriptions (dev keeps POST_CALL_FIELDS as is).
              "post_call_descriptions": {
                  "answered_from_knowledge_base":
@@ -96,6 +102,7 @@ PROFILES = {
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None,
+            "default_dynamic_variables": None,
             "post_call_descriptions": {}, "post_call_extra": []},
 }
 PROFILE = "prod"
@@ -397,6 +404,7 @@ def create():
         # threshold is low: a short question scores poorly against a whole-list chunk.
         "kb_config": {"top_k": 3, "filter_score": 0.2},
         "general_tools": [END_CALL_TOOL],
+        **llm_defaults(),
     })
     # Save the LLM id immediately so a failed agent create does not orphan it silently.
     state = {"llm_id": llm["llm_id"], "kb_id": kb_id}
@@ -436,6 +444,12 @@ def create():
     show()
 
 
+def llm_defaults():
+    """{"default_dynamic_variables": ...} for this profile, or {} to leave it alone."""
+    d = PROFILES[PROFILE]["default_dynamic_variables"]
+    return {} if d is None else {"default_dynamic_variables": d}
+
+
 def update_prompt():
     """Push the LLM-level settings defined in this file to the EXISTING LLM:
     the prompt file, the begin message and the end_call tool. The tool list
@@ -446,6 +460,7 @@ def update_prompt():
         "general_prompt": PROMPT.read_text(),
         "begin_message": BEGIN_MESSAGE,
         "general_tools": [END_CALL_TOOL],
+        **llm_defaults(),
     })
     print(f"updated prompt, begin message and end_call tool on LLM {state['llm_id']}")
     show()
@@ -507,6 +522,10 @@ def show():
         "end_call_matches_local": next((t.get("description") for t in (llm.get("general_tools") or [])
                                         if t.get("name") == "end_call"), None) == END_CALL_TOOL["description"],
         "prompt_matches_local_file": llm.get("general_prompt") == local,
+        "default_dynamic_variables": llm.get("default_dynamic_variables"),
+        "default_dynamic_variables_match_local":
+            PROFILES[PROFILE]["default_dynamic_variables"] is None
+            or llm.get("default_dynamic_variables") == PROFILES[PROFILE]["default_dynamic_variables"],
         "prompt_chars": len(llm.get("general_prompt") or ""),
     }, indent=2))
     if "agent_id" in state:
