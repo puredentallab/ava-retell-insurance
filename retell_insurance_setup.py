@@ -94,6 +94,9 @@ PROFILES = {
                      "treatment, including a single implant, crown or veneer. none: no message "
                      "was taken."},
              # Prod-only fields, each inserted right after the named existing field.
+             # Prod-only extra boosted keywords, appended to BOOSTED_KEYWORDS: "text" is
+             # often transcribed as "next" in answer to the text-or-call question.
+             "boosted_extra": ["text"],
              "post_call_extra": [
                  ("callback_number",
                   {"type": "string", "name": "date_of_birth",
@@ -103,7 +106,7 @@ PROFILES = {
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None,
             "default_dynamic_variables": None,
-            "post_call_descriptions": {}, "post_call_extra": []},
+            "post_call_descriptions": {}, "post_call_extra": [], "boosted_extra": []},
 }
 PROFILE = "prod"
 
@@ -421,7 +424,7 @@ def create():
         "max_call_duration_ms": 600000,
         "end_call_after_silence_ms": END_CALL_AFTER_SILENCE_MS,
         "pronunciation_dictionary": PRONUNCIATION_DICTIONARY,
-        "boosted_keywords": BOOSTED_KEYWORDS,
+        "boosted_keywords": boosted_keywords(),
         "stt_mode": STT_MODE,
     }
     if PROFILES[PROFILE]["retention_days"] is not None:
@@ -442,6 +445,13 @@ def create():
     STATE.write_text(json.dumps(state, indent=2))
     print(f"created agent {agent['agent_id']}")
     show()
+
+
+def boosted_keywords():
+    """BOOSTED_KEYWORDS plus this profile's extras, in that order, no duplicates."""
+    out = list(BOOSTED_KEYWORDS)
+    out += [k for k in PROFILES[PROFILE]["boosted_extra"] if k not in out]
+    return out
 
 
 def llm_defaults():
@@ -482,7 +492,7 @@ def update_agent():
     body = {
         "post_call_analysis_data": post_call_fields(),
         "pronunciation_dictionary": PRONUNCIATION_DICTIONARY,
-        "boosted_keywords": BOOSTED_KEYWORDS,
+        "boosted_keywords": boosted_keywords(),
         "stt_mode": STT_MODE,
         "end_call_after_silence_ms": END_CALL_AFTER_SILENCE_MS,
     }
@@ -545,6 +555,7 @@ def show():
             "post_call_fields_match_local": (a.get("post_call_analysis_data") or []) == post_call_fields(),
             "pronunciation_dictionary": a.get("pronunciation_dictionary"),
             "boosted_keywords": a.get("boosted_keywords"),
+            "boosted_keywords_match_local": a.get("boosted_keywords") == boosted_keywords(),
             # Speech-to-text settings, read-only here (not set by this script):
             "stt_mode": a.get("stt_mode"),
             "end_call_after_silence_ms": a.get("end_call_after_silence_ms"),
