@@ -71,12 +71,14 @@ PROFILES = {
              "model_config": {"type": "cascading",
                               "primary": {"model": "tell-1", "tier": "standard"},
                               "temperature": 0},
-             # Retell LLM default_dynamic_variables: used when a call does not fill the
-             # variable. On a web call there is no caller number, so {{user_number}} reads
-             # "unavailable" instead of raw braces (Ava once invented a number there).
-             # The prompt allows the caller-ID line only for +1 and exactly 10 digits.
+             # Retell LLM default_dynamic_variables. {} = no defaults. The user_number
+             # default ("unavailable", 2026-12-09) was removed the same day: on the first
+             # real phone call (call_ee4bbf09...) Ava did not offer caller ID although
+             # from_number was +1 and 10 digits, most likely because the default won
+             # over the real number. The prompt alone now guards web calls: the caller-ID
+             # line only for +1 and exactly 10 digits; raw {{...}} text means none.
              # None = leave the LLM's setting alone.
-             "default_dynamic_variables": {"user_number": "unavailable"},
+             "default_dynamic_variables": {},
              # Prod-only post-call field descriptions (dev keeps POST_CALL_FIELDS as is).
              "post_call_descriptions": {
                  "answered_from_knowledge_base":
@@ -111,10 +113,11 @@ PROFILES = {
              "post_call_extra": [
                  ("callback_number",
                   {"type": "string", "name": "date_of_birth",
-                   "description": "Caller's date of birth as given and confirmed on the call, "
-                                  "as MM/DD/YYYY. Empty if not given, if the agent refused it, "
-                                  "if the caller did not confirm it, or if its year is the current "
-                                  "year or later."})]},
+                   "description": "Caller's date of birth as MM/DD/YYYY. Record it whenever the "
+                                  "caller confirmed the agent's read-back of it, even if the agent "
+                                  "re-asked the year first; use the confirmed date. Empty only if "
+                                  "never given, declined, never confirmed, or the confirmed year is "
+                                  "the current year or later."})]},
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None, "model_config": None,
@@ -477,6 +480,51 @@ def boosted_keywords():
     return out
 
 
+def defaults_match(llm):
+    """None locally = not managed (always a match); {} and a missing value are equal."""
+    d = PROFILES[PROFILE]["default_dynamic_variables"]
+    return d is None or (llm.get("default_dynamic_variables") or {}) == d
+
+
+def show_live(state):
+    """What real callers get: each phone number that routes inbound calls to this
+    agent, the agent version it is pinned to, and that version compared with local.
+    update-prompt and update-agent change the DRAFT; a number pinned to an older
+    published version does not see those changes until it is re-published and re-pinned."""
+    if "agent_id" not in state:
+        return
+    pins = []
+    for n in call("GET", "/v2/list-phone-numbers").get("items") or []:
+        for ia in n.get("inbound_agents") or []:
+            if ia.get("agent_id") == state["agent_id"]:
+                pins.append((n.get("phone_number"), ia.get("agent_version"), ia.get("weight")))
+    if not pins:
+        print("LIVE: no phone number routes inbound calls to this agent")
+        return
+    local = PROMPT.read_text()
+    for number, ver, weight in pins:
+        a = call("GET", f"/get-agent/{state['agent_id']}?version={ver}")
+        lv = (a.get("response_engine") or {}).get("version")
+        llm = call("GET", f"/get-retell-llm/{state['llm_id']}?version={lv}")
+        print(f"LIVE (what callers to {number} get):")
+        print(json.dumps({
+            "phone_number": number,
+            "pinned_agent_version": ver,
+            "weight": weight,
+            "agent_version_is_published": a.get("is_published"),
+            "llm_version": lv,
+            "model_config": llm.get("model_config"),
+            "live_prompt_matches_local_file": llm.get("general_prompt") == local,
+            "live_prompt_chars": len(llm.get("general_prompt") or ""),
+            "live_default_dynamic_variables": llm.get("default_dynamic_variables"),
+            "live_default_dynamic_variables_match_local": defaults_match(llm),
+            "live_post_call_fields_match_local":
+                (a.get("post_call_analysis_data") or []) == post_call_fields(),
+            "live_boosted_keywords_match_local": a.get("boosted_keywords") == boosted_keywords(),
+            "live_webhook_url": a.get("webhook_url"),
+        }, indent=2, ensure_ascii=False))
+
+
 def llm_defaults():
     """{"default_dynamic_variables": ...} for this profile, or {} to leave it alone."""
     d = PROFILES[PROFILE]["default_dynamic_variables"]
@@ -539,6 +587,7 @@ def update_agent():
 def show():
     state = load_state()
     print(f"profile={PROFILE} state={STATE.name} prompt={PROMPT.name}")
+    print("DRAFT (what update-prompt and update-agent change; see LIVE below for callers):")
     llm = call("GET", f"/get-retell-llm/{state['llm_id']}")
     local = PROMPT.read_text()
     print(json.dumps({
@@ -560,9 +609,7 @@ def show():
                                         if t.get("name") == "end_call"), None) == END_CALL_TOOL["description"],
         "prompt_matches_local_file": llm.get("general_prompt") == local,
         "default_dynamic_variables": llm.get("default_dynamic_variables"),
-        "default_dynamic_variables_match_local":
-            PROFILES[PROFILE]["default_dynamic_variables"] is None
-            or llm.get("default_dynamic_variables") == PROFILES[PROFILE]["default_dynamic_variables"],
+        "default_dynamic_variables_match_local": defaults_match(llm),
         "prompt_chars": len(llm.get("general_prompt") or ""),
     }, indent=2))
     if "agent_id" in state:
@@ -600,6 +647,7 @@ def show():
             ok = a.get("webhook_url") == sink
             print(f"dev webhook check: webhook_url is the sink: {ok}"
                   + ("" if ok else "  <-- WARNING: this agent may deliver webhooks"))
+    show_live(state)
     kb_status(state["kb_id"])
 
 
