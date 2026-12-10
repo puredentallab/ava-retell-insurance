@@ -175,11 +175,11 @@ PROFILES = {
                                   "False when no message was taken."}),
                  ("callback_number",
                   {"type": "string", "name": "date_of_birth",
-                   "description": "Caller's date of birth as MM/DD/YYYY. Record it whenever the "
-                                  "caller confirmed the agent's read-back of it, even if the agent "
-                                  "re-asked the year first; use the confirmed date. Empty only if "
-                                  "never given, declined, never confirmed, or the confirmed year is "
-                                  "the current year or later."})]},
+                   "description": "Caller's date of birth as MM/DD/YYYY, as the caller said it "
+                                  "(the agent does not read it back). If the agent re-asked the "
+                                  "year, use the year from the caller's second answer. Empty only "
+                                  "if never given, declined, or the year the caller gave is the "
+                                  "current year or later."})]},
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None, "model_config": None,
