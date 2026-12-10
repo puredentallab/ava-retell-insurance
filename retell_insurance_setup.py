@@ -69,6 +69,12 @@ PROFILES = {
              # was finding his card. reminder_max_count is left unset (Retell's
              # default). None = leave the agent's setting alone.
              "reminder_trigger_ms": 30000,
+             # Retell interruption_sensitivity, 0-1; unset = API default 1 (easiest
+             # to interrupt). 0.8 from 2026-12-10: at 1, callers' "K."/"okay" cut Ava
+             # off mid read-back (call_...465041a0). Retell's background-noise guide
+             # steps it down by 0.1 at a time (its example: 0.9 -> 0.8) and warns that
+             # lower values make real interruptions harder. None = leave it alone.
+             "interruption_sensitivity": 0.8,
              # Prod-only pronunciation dictionary; None = PRONUNCIATION_DICTIONARY (dev).
              # Hauppauge /ˈhɔpɔɡ/ (HAW-pawg) from 2026-12-10: with /ˈhɔːpɒɡ/ the
              # 12:58 call recording had both vowels as a flat "ah" (HAH-pahg).
@@ -104,6 +110,10 @@ PROFILES = {
                      "True whenever the agent collected the caller's details for a follow-up "
                      "(at least a name or a callback number), for anyone: the insurance team, "
                      "the treatment coordinator, the surgical coordinator or the front desk. "
+                     "Also true for an information-only message (a caller who only passed on "
+                     "information, such as an insurance company representative, another "
+                     "office, a lab or a vendor, or who said they cannot be called back); "
+                     "for those, callback_requested is false. "
                      "False if no details were collected.",
                  "callback_preference":
                      "Whether the caller prefers a text or a call back. An answer to the "
@@ -122,14 +132,21 @@ PROFILES = {
                      "topic, insurance included; and any other request that is neither an "
                      "insurance question nor a treatment cost or treatment plan question, such as "
                      "holiday hours, an address, appointments or scheduling changes, billing, a "
-                     "question for the doctor, or a general request. If one message holds both "
+                     "question for the doctor, or a general request. An information-only message "
+                     "follows the same rules: a person named -> front_desk; an insurance or claim "
+                     "matter -> insurance_team; otherwise front_desk. If one message holds both "
                      "an insurance or cost question and another request, and the caller did not "
                      "ask for a person by name, choose the team for the insurance or cost "
                      "question. none: no message was taken.",
                  "insurance_question":
                      "The caller's question in one or two sentences; for a front desk message, "
                      "the caller's request. If the caller asked for a person by name, start with "
-                     "that name, for example 'Asked for Laurie regarding his MetLife insurance.'",
+                     "that name, for example 'Asked for Laurie regarding his MetLife insurance.' "
+                     "For an information-only message, the information the caller asked to pass "
+                     "on, in their words, with who they are and the organization they called "
+                     "from. If no message was taken, one short line on what the caller wanted "
+                     "and why no message was taken, for example 'Wanted a live person and "
+                     "declined a callback.'; empty if the caller said nothing.",
                  "card_provider_phone":
                      "Provider phone number printed on the caller's insurance card, digits only. "
                      "The agent does not ask for it: empty unless the caller volunteered it and "
@@ -148,6 +165,14 @@ PROFILES = {
              # often transcribed as "next" in answer to the text-or-call question.
              "boosted_extra": ["text"],
              "post_call_extra": [
+                 ("message_taken",
+                  {"type": "boolean", "name": "callback_requested",
+                   "description": "True if the message asks for someone to call or text the "
+                                  "caller back. False for an information-only message: the "
+                                  "caller only passed on information (for example an insurance "
+                                  "company representative, another office, a lab or a vendor), "
+                                  "said they cannot be called back, or did not want a callback. "
+                                  "False when no message was taken."}),
                  ("callback_number",
                   {"type": "string", "name": "date_of_birth",
                    "description": "Caller's date of birth as MM/DD/YYYY. Record it whenever the "
@@ -159,6 +184,7 @@ PROFILES = {
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None, "model_config": None,
             "reminder_trigger_ms": None, "pronunciation_dictionary": None,
+            "interruption_sensitivity": None,
             "default_dynamic_variables": None,
             "post_call_descriptions": {}, "post_call_extra": [], "boosted_extra": [],
             "post_call_choices": {}, "begin_message": None},
@@ -586,6 +612,8 @@ def show_live(state):
             "live_reminder_max_count": a.get("reminder_max_count"),
             "live_end_call_after_silence_ms": a.get("end_call_after_silence_ms"),
             "live_pronunciation_dictionary": a.get("pronunciation_dictionary"),
+            "live_interruption_sensitivity": a.get("interruption_sensitivity"),
+            "live_enable_backchannel": a.get("enable_backchannel"),
         }, indent=2, ensure_ascii=False))
 
 
@@ -635,6 +663,8 @@ def update_agent():
         body["data_storage_retention_days"] = PROFILES[PROFILE]["retention_days"]
     if PROFILES[PROFILE]["reminder_trigger_ms"] is not None:
         body["reminder_trigger_ms"] = PROFILES[PROFILE]["reminder_trigger_ms"]
+    if PROFILES[PROFILE]["interruption_sensitivity"] is not None:
+        body["interruption_sensitivity"] = PROFILES[PROFILE]["interruption_sensitivity"]
     if PROFILES[PROFILE]["webhook_sink"]:
         body["webhook_url"] = PROFILES[PROFILE]["webhook_sink"]
         body["webhook_events"] = ["call_analyzed"]
@@ -704,6 +734,16 @@ def show():
             # Reminder settings, read-only here (not set by this script):
             "reminder_trigger_ms": a.get("reminder_trigger_ms"),
             "reminder_max_count": a.get("reminder_max_count"),
+            # Interruption / turn-taking (interruption_sensitivity set by update-agent
+            # for prod; the rest read-only here, unset = Retell defaults):
+            "interruption_sensitivity": a.get("interruption_sensitivity"),
+            "interruption_sensitivity_matches_local":
+                PROFILES[PROFILE]["interruption_sensitivity"] is None
+                or a.get("interruption_sensitivity") == PROFILES[PROFILE]["interruption_sensitivity"],
+            "responsiveness": a.get("responsiveness"),
+            "enable_dynamic_responsiveness": a.get("enable_dynamic_responsiveness"),
+            "enable_backchannel": a.get("enable_backchannel"),
+            "backchannel_frequency": a.get("backchannel_frequency"),
             "custom_stt_config": a.get("custom_stt_config"),
             "vocab_specialization": a.get("vocab_specialization"),
             "denoising_mode": a.get("denoising_mode"),
