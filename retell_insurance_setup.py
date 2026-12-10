@@ -84,14 +84,15 @@ PROFILES = {
                  "answered_from_knowledge_base":
                      "True if the agent gave the caller a substantive answer to their question, "
                      "whether from the plan list or from its approved wording (for example the "
-                     "out-of-network wording or the Hauppauge and Garden City wording); false if "
-                     "it said it did not have the information or the caller left before getting "
-                     "an answer.",
+                     "out-of-network wording or the Hauppauge and Garden City wording), or gave "
+                     "the Manorville office hours; false if it said it did not have the "
+                     "information (for example another office's hours or an address) or the "
+                     "caller left before getting an answer.",
                  "message_taken":
                      "True whenever the agent collected the caller's details for a follow-up "
                      "(at least a name or a callback number), for anyone: the insurance team, "
-                     "the treatment coordinator or the surgical coordinator. False if no details "
-                     "were collected.",
+                     "the treatment coordinator, the surgical coordinator or the front desk. "
+                     "False if no details were collected.",
                  "callback_preference":
                      "Whether the caller prefers a text or a call back. An answer to the "
                      "text-or-call question that was transcribed as 'next' counts as text. "
@@ -104,8 +105,25 @@ PROFILES = {
                      "Hauppauge or Garden City office, and cost or treatment plan questions about "
                      "a Four Ever Smile or full-arch treatment the caller confirmed. "
                      "treatment_coordinator: cost or treatment plan questions about any other "
-                     "treatment, including a single implant, crown or veneer. none: no message "
-                     "was taken."},
+                     "treatment, including a single implant, crown or veneer. front_desk: any "
+                     "other request that is neither an insurance question nor a treatment cost "
+                     "or treatment plan question, such as office hours the agent could not give, "
+                     "an address, appointments or scheduling changes, billing, a question for "
+                     "the doctor, or a general request. If one message holds both an insurance "
+                     "or cost question and another request, choose the team for the insurance or "
+                     "cost question. none: no message was taken.",
+                 "insurance_question":
+                     "The caller's question in one or two sentences; for a front desk message, "
+                     "the caller's request."},
+             # Prod-only enum choices (dev keeps POST_CALL_FIELDS' choices).
+             "post_call_choices": {
+                 "message_for": ["insurance_team", "treatment_coordinator",
+                                 "surgical_coordinator", "front_desk", "none"]},
+             # Prod-only begin message (2026-12-10); None = BEGIN_MESSAGE (dev).
+             "begin_message": (
+                 "Thank you for calling Pure Dental, home of the Four Ever Smile. "
+                 "This is Ava, your virtual assistant. I can help with insurance questions "
+                 "or take a message for our team. How may I help you?"),
              # Prod-only fields, each inserted right after the named existing field.
              # Prod-only extra boosted keywords, appended to BOOSTED_KEYWORDS: "text" is
              # often transcribed as "next" in answer to the text-or-call question.
@@ -122,7 +140,8 @@ PROFILES = {
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None, "model_config": None,
             "default_dynamic_variables": None,
-            "post_call_descriptions": {}, "post_call_extra": [], "boosted_extra": []},
+            "post_call_descriptions": {}, "post_call_extra": [], "boosted_extra": [],
+            "post_call_choices": {}, "begin_message": None},
 }
 PROFILE = "prod"
 
@@ -134,6 +153,13 @@ BEGIN_MESSAGE = (
     "Thank you for calling Pure Dental, home of the Four Ever Smile. "
     "This is Ava, your virtual assistant. How may I help you?"
 )
+
+
+def begin_message():
+    """This profile's begin message (prod has its own; dev uses BEGIN_MESSAGE)."""
+    return PROFILES[PROFILE]["begin_message"] or BEGIN_MESSAGE
+
+
 # The end_call tool. The previous wording ("...and the caller has nothing
 # else") let the model ask "anything else?" and hang up in the same turn.
 END_CALL_TOOL = {
@@ -188,14 +214,19 @@ def post_call_fields():
     """POST_CALL_FIELDS with this profile's description overrides applied and
     its extra fields inserted. Existing names, types and order never change."""
     over = PROFILES[PROFILE]["post_call_descriptions"]
+    choices = PROFILES[PROFILE]["post_call_choices"]
     extra = PROFILES[PROFILE]["post_call_extra"]
     names = [f["name"] for f in POST_CALL_FIELDS]
-    unknown = (set(over) | {after for after, _ in extra}) - set(names)
+    unknown = (set(over) | set(choices) | {after for after, _ in extra}) - set(names)
     assert not unknown, f"override or anchor for unknown field(s): {unknown}"
     assert not {f["name"] for _, f in extra} & set(names), "extra field name already exists"
     out = []
     for f in POST_CALL_FIELDS:
-        out.append({**f, "description": over[f["name"]]} if f["name"] in over else f)
+        g = {**f, "description": over[f["name"]]} if f["name"] in over else f
+        if f["name"] in choices:
+            assert f["type"] == "enum", f"choices override for non-enum field {f['name']}"
+            g = {**g, "choices": choices[f["name"]]}
+        out.append(g)
         out.extend(x for after, x in extra if after == f["name"])
     return out
 
@@ -425,7 +456,7 @@ def create():
 
     llm = call("POST", "/create-retell-llm", {
         "general_prompt": PROMPT.read_text(),
-        "begin_message": BEGIN_MESSAGE,
+        "begin_message": begin_message(),
         "start_speaker": "agent",
         **model_fields(),
         "knowledge_base_ids": [kb_id],
@@ -516,6 +547,7 @@ def show_live(state):
             "model_config": llm.get("model_config"),
             "live_prompt_matches_local_file": llm.get("general_prompt") == local,
             "live_prompt_chars": len(llm.get("general_prompt") or ""),
+            "live_begin_message_matches_local": llm.get("begin_message") == begin_message(),
             "live_default_dynamic_variables": llm.get("default_dynamic_variables"),
             "live_default_dynamic_variables_match_local": defaults_match(llm),
             "live_post_call_fields_match_local":
@@ -539,7 +571,7 @@ def update_prompt():
     state = load_state()
     call("PATCH", f"/update-retell-llm/{state['llm_id']}", {
         "general_prompt": PROMPT.read_text(),
-        "begin_message": BEGIN_MESSAGE,
+        "begin_message": begin_message(),
         "general_tools": [END_CALL_TOOL],
         **llm_defaults(),
     })
@@ -602,7 +634,7 @@ def show():
         "kb_config": llm.get("kb_config"),
         "tools": [t.get("name") for t in (llm.get("general_tools") or [])],
         "begin_message": llm.get("begin_message"),
-        "begin_message_matches_local": llm.get("begin_message") == BEGIN_MESSAGE,
+        "begin_message_matches_local": llm.get("begin_message") == begin_message(),
         "end_call_description": next((t.get("description") for t in (llm.get("general_tools") or [])
                                       if t.get("name") == "end_call"), None),
         "end_call_matches_local": next((t.get("description") for t in (llm.get("general_tools") or [])
