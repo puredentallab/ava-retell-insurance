@@ -64,6 +64,11 @@ PROFILES = {
              # archives it to Drive within minutes of call_analyzed, so this does not
              # touch our copy. None = leave the agent's setting alone.
              "retention_days": 30,
+             # Retell reminder after caller silence (default 10000 ms when unset).
+             # 30 s from 2026-12-10: at 10 s Ava said "Still there?" while a caller
+             # was finding his card. reminder_max_count is left unset (Retell's
+             # default). None = leave the agent's setting alone.
+             "reminder_trigger_ms": 30000,
              # LLM model, as live since 2026-12-09 13:33 ET (set in the dashboard).
              # model_config.primary per Retell's 01/31/2027 notice that retires the
              # top-level "model". Used by create only; update-prompt never sends it,
@@ -106,15 +111,22 @@ PROFILES = {
                      "a Four Ever Smile or full-arch treatment the caller confirmed. "
                      "treatment_coordinator: cost or treatment plan questions about any other "
                      "treatment, including a single implant, crown or veneer. front_desk: any "
-                     "other request that is neither an insurance question nor a treatment cost "
-                     "or treatment plan question, such as holiday hours, "
-                     "an address, appointments or scheduling changes, billing, a question for "
-                     "the doctor, or a general request. If one message holds both an insurance "
-                     "or cost question and another request, choose the team for the insurance or "
-                     "cost question. none: no message was taken.",
+                     "message for a person the caller asked to speak with by name, whatever the "
+                     "topic, insurance included; and any other request that is neither an "
+                     "insurance question nor a treatment cost or treatment plan question, such as "
+                     "holiday hours, an address, appointments or scheduling changes, billing, a "
+                     "question for the doctor, or a general request. If one message holds both "
+                     "an insurance or cost question and another request, and the caller did not "
+                     "ask for a person by name, choose the team for the insurance or cost "
+                     "question. none: no message was taken.",
                  "insurance_question":
                      "The caller's question in one or two sentences; for a front desk message, "
-                     "the caller's request."},
+                     "the caller's request. If the caller asked for a person by name, start with "
+                     "that name, for example 'Asked for Laurie regarding his MetLife insurance.'",
+                 "card_provider_phone":
+                     "Provider phone number printed on the caller's insurance card, digits only. "
+                     "The agent does not ask for it: empty unless the caller volunteered it and "
+                     "confirmed the read-back."},
              # Prod-only enum choices (dev keeps POST_CALL_FIELDS' choices).
              "post_call_choices": {
                  "message_for": ["insurance_team", "treatment_coordinator",
@@ -139,6 +151,7 @@ PROFILES = {
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None, "model_config": None,
+            "reminder_trigger_ms": None,
             "default_dynamic_variables": None,
             "post_call_descriptions": {}, "post_call_extra": [], "boosted_extra": [],
             "post_call_choices": {}, "begin_message": None},
@@ -554,6 +567,10 @@ def show_live(state):
                 (a.get("post_call_analysis_data") or []) == post_call_fields(),
             "live_boosted_keywords_match_local": a.get("boosted_keywords") == boosted_keywords(),
             "live_webhook_url": a.get("webhook_url"),
+            "live_reminder_trigger_ms": a.get("reminder_trigger_ms"),
+            "live_reminder_max_count": a.get("reminder_max_count"),
+            "live_end_call_after_silence_ms": a.get("end_call_after_silence_ms"),
+            "live_pronunciation_dictionary": a.get("pronunciation_dictionary"),
         }, indent=2, ensure_ascii=False))
 
 
@@ -601,6 +618,8 @@ def update_agent():
     }
     if PROFILES[PROFILE]["retention_days"] is not None:
         body["data_storage_retention_days"] = PROFILES[PROFILE]["retention_days"]
+    if PROFILES[PROFILE]["reminder_trigger_ms"] is not None:
+        body["reminder_trigger_ms"] = PROFILES[PROFILE]["reminder_trigger_ms"]
     if PROFILES[PROFILE]["webhook_sink"]:
         body["webhook_url"] = PROFILES[PROFILE]["webhook_sink"]
         body["webhook_events"] = ["call_analyzed"]
