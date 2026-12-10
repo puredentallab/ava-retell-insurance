@@ -69,6 +69,13 @@ PROFILES = {
              # was finding his card. reminder_max_count is left unset (Retell's
              # default). None = leave the agent's setting alone.
              "reminder_trigger_ms": 30000,
+             # Prod-only pronunciation dictionary; None = PRONUNCIATION_DICTIONARY (dev).
+             # Hauppauge /ˈhɔpɔɡ/ (HAW-pawg) from 2026-12-10: with /ˈhɔːpɒɡ/ the
+             # 12:58 call recording had both vowels as a flat "ah" (HAH-pahg).
+             "pronunciation_dictionary": [
+                 {"word": "Hauppauge", "alphabet": "ipa", "phoneme": "ˈhɔpɔɡ"},
+                 {"word": "Manorville", "alphabet": "ipa", "phoneme": "ˈmænərvɪl"},
+                 {"word": "Totowa", "alphabet": "ipa", "phoneme": "ˈtoʊtəwə"}],
              # LLM model, as live since 2026-12-09 13:33 ET (set in the dashboard).
              # model_config.primary per Retell's 01/31/2027 notice that retires the
              # top-level "model". Used by create only; update-prompt never sends it,
@@ -151,7 +158,7 @@ PROFILES = {
     "dev": {"state": "retell_dev_state.json", "prompt": "front_desk_prompt.md",
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None, "model_config": None,
-            "reminder_trigger_ms": None,
+            "reminder_trigger_ms": None, "pronunciation_dictionary": None,
             "default_dynamic_variables": None,
             "post_call_descriptions": {}, "post_call_extra": [], "boosted_extra": [],
             "post_call_choices": {}, "begin_message": None},
@@ -251,6 +258,14 @@ PRONUNCIATION_DICTIONARY = [
     {"word": "Manorville", "alphabet": "ipa", "phoneme": "ˈmænərvɪl"},
     {"word": "Totowa", "alphabet": "ipa", "phoneme": "ˈtoʊtəwə"},
 ]
+
+
+def pronunciation_dictionary():
+    """This profile's pronunciation dictionary (prod has its own; dev uses the constant)."""
+    p = PROFILES[PROFILE]["pronunciation_dictionary"]
+    return PRONUNCIATION_DICTIONARY if p is None else p
+
+
 # The agent's voice, chosen in the dashboard (changed from retell-Brynne to
 # retell-Kate on purpose, 2026-11-12). Recorded here only: update-agent never
 # sends a voice, and create uses it as the default for RETELL_VOICE_ID.
@@ -493,7 +508,7 @@ def create():
         "data_storage_setting": "everything",  # test phase only; revisit before a number is attached
         "max_call_duration_ms": 600000,
         "end_call_after_silence_ms": END_CALL_AFTER_SILENCE_MS,
-        "pronunciation_dictionary": PRONUNCIATION_DICTIONARY,
+        "pronunciation_dictionary": pronunciation_dictionary(),
         "boosted_keywords": boosted_keywords(),
         "stt_mode": STT_MODE,
     }
@@ -611,7 +626,7 @@ def update_agent():
     voice_before = call("GET", f"/get-agent/{agent_id}").get("voice_id")
     body = {
         "post_call_analysis_data": post_call_fields(),
-        "pronunciation_dictionary": PRONUNCIATION_DICTIONARY,
+        "pronunciation_dictionary": pronunciation_dictionary(),
         "boosted_keywords": boosted_keywords(),
         "stt_mode": STT_MODE,
         "end_call_after_silence_ms": END_CALL_AFTER_SILENCE_MS,
@@ -679,6 +694,8 @@ def show():
                                          if f.get("name") == "message_for"), None),
             "post_call_fields_match_local": (a.get("post_call_analysis_data") or []) == post_call_fields(),
             "pronunciation_dictionary": a.get("pronunciation_dictionary"),
+            "pronunciation_dictionary_matches_local":
+                (a.get("pronunciation_dictionary") or []) == pronunciation_dictionary(),
             "boosted_keywords": a.get("boosted_keywords"),
             "boosted_keywords_match_local": a.get("boosted_keywords") == boosted_keywords(),
             # Speech-to-text settings, read-only here (not set by this script):
