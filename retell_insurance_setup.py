@@ -85,8 +85,8 @@ PROFILES = {
                      "True if the agent gave the caller a substantive answer to their question, "
                      "whether from the plan list or from its approved wording (for example the "
                      "out-of-network wording or the Hauppauge and Garden City wording), or gave "
-                     "the Manorville office hours; false if it said it did not have the "
-                     "information (for example another office's hours or an address) or the "
+                     "an office's hours; false if it said it did not have the information (for "
+                     "example holiday hours or an address) or the "
                      "caller left before getting an answer.",
                  "message_taken":
                      "True whenever the agent collected the caller's details for a follow-up "
@@ -107,7 +107,7 @@ PROFILES = {
                      "treatment_coordinator: cost or treatment plan questions about any other "
                      "treatment, including a single implant, crown or veneer. front_desk: any "
                      "other request that is neither an insurance question nor a treatment cost "
-                     "or treatment plan question, such as office hours the agent could not give, "
+                     "or treatment plan question, such as holiday hours, "
                      "an address, appointments or scheduling changes, billing, a question for "
                      "the doctor, or a general request. If one message holds both an insurance "
                      "or cost question and another request, choose the team for the insurance or "
