@@ -142,11 +142,26 @@ PROFILES = {
                      "The caller's question in one or two sentences; for a front desk message, "
                      "the caller's request. If the caller asked for a person by name, start with "
                      "that name, for example 'Asked for Laurie regarding his MetLife insurance.' "
+                     "If the caller asked for a live person (an operator, someone live, a real "
+                     "person), start with that, for example 'Asked for a live person; wants to "
+                     "know if his Aetna card was received.' "
                      "For an information-only message, the information the caller asked to pass "
                      "on, in their words, with who they are and the organization they called "
                      "from. If no message was taken, one short line on what the caller wanted "
                      "and why no message was taken, for example 'Wanted a live person and "
                      "declined a callback.'; empty if the caller said nothing.",
+                 "carrier":
+                     "Insurance carrier and plan the caller asked about, including a plan or "
+                     "program name the caller gave in answer to the employer or union question "
+                     "(for example Medicare, Medicaid, personal, individual, marketplace, PPO or "
+                     "HMO), combined with the carrier, for example 'Aetna Personal Medicare'. "
+                     "Empty if none.",
+                 "employer_or_union":
+                     "Employer or union the caller's plan comes through, if given. If the answer "
+                     "to the employer or union question was a plan or program name (Medicare, "
+                     "Medicaid, personal, individual, marketplace, a carrier name, PPO or HMO), it "
+                     "is not an employer: record it in carrier and write 'self-purchased' here. "
+                     "Empty if not given.",
                  "card_provider_phone":
                      "Provider phone number printed on the caller's insurance card, digits only. "
                      "The agent does not ask for it: empty unless the caller volunteered it and "
