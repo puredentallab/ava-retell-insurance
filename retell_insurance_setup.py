@@ -179,8 +179,8 @@ PROFILES = {
              # Prod-only begin message; None = BEGIN_MESSAGE (dev). 2026-12-11: callers
              # have already heard the main line's greeting, so no "Thank you for calling".
              "begin_message": (
-                 "This is Ava, the virtual assistant for Pure Dental's insurance team. "
-                 "How can I help you?"),
+                 "This is Ava, the virtual assistant for the Pure Dental and Four Ever "
+                 "Smile insurance team. How can I help you?"),
              # Prod-only fields, each inserted right after the named existing field.
              # Prod-only extra boosted keywords, appended to BOOSTED_KEYWORDS: "text" is
              # often transcribed as "next" in answer to the text-or-call question.
