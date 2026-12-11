@@ -118,7 +118,8 @@ PROFILES = {
                  "callback_preference":
                      "Whether the caller prefers a text or a call back. An answer to the "
                      "text-or-call question that was transcribed as 'next' counts as text. "
-                     "not_asked only if the question was never asked.",
+                     "either if the caller said either, both, whichever, or that they don't "
+                     "care. not_asked only if the question was never asked.",
                  "message_for":
                      "Who the message is for. insurance_team: any question about insurance, "
                      "including what insurance will cover for any treatment, implants included, "
@@ -149,13 +150,17 @@ PROFILES = {
                      "on, in their words, with who they are and the organization they called "
                      "from. If no message was taken, one short line on what the caller wanted "
                      "and why no message was taken, for example 'Wanted a live person and "
-                     "declined a callback.'; empty if the caller said nothing.",
+                     "declined a callback.'; empty if the caller said nothing. "
+                     "A caller who is looking for or shopping for insurance, or asked which "
+                     "insurance is best: start with 'Shopping for insurance', for example "
+                     "'Shopping for insurance; asked which plan is best for Manorville.'",
                  "carrier":
                      "Insurance carrier and plan the caller asked about, including a plan or "
                      "program name the caller gave in answer to the employer or union question "
                      "(for example Medicare, Medicaid, personal, individual, marketplace, PPO or "
                      "HMO), combined with the carrier, for example 'Aetna Personal Medicare'. "
-                     "Empty if none.",
+                     "Empty if none, and empty for a caller who is shopping for insurance "
+                     "(plans the agent listed are not the caller's carrier).",
                  "employer_or_union":
                      "Employer or union the caller's plan comes through, if given. If the answer "
                      "to the employer or union question was a plan or program name (Medicare, "
@@ -169,12 +174,13 @@ PROFILES = {
              # Prod-only enum choices (dev keeps POST_CALL_FIELDS' choices).
              "post_call_choices": {
                  "message_for": ["insurance_team", "treatment_coordinator",
-                                 "surgical_coordinator", "front_desk", "none"]},
-             # Prod-only begin message (2026-12-10); None = BEGIN_MESSAGE (dev).
+                                 "surgical_coordinator", "front_desk", "none"],
+                 "callback_preference": ["text", "call", "either", "not_asked"]},
+             # Prod-only begin message; None = BEGIN_MESSAGE (dev). 2026-12-11: callers
+             # have already heard the main line's greeting, so no "Thank you for calling".
              "begin_message": (
-                 "Thank you for calling Pure Dental, home of the Four Ever Smile. "
-                 "This is Ava, your virtual assistant. I can help with insurance questions "
-                 "or take a message for our team. How may I help you?"),
+                 "This is Ava, the virtual assistant for Pure Dental's insurance team. "
+                 "How can I help you?"),
              # Prod-only fields, each inserted right after the named existing field.
              # Prod-only extra boosted keywords, appended to BOOSTED_KEYWORDS: "text" is
              # often transcribed as "next" in answer to the text-or-call question.
