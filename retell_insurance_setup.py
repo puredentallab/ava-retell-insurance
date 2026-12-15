@@ -403,30 +403,57 @@ def kb_status(kb_id):
     return kb
 
 
-def list_agents():
-    """POST /v2/list-agents (GET /list-agents was removed 2026-07-31). Results are under
-    `items`; paginate while has_more. `limit` and `pagination_key` are QUERY parameters:
-    checked live 2026-11-18, a pagination_key in the JSON body is ignored and page 1
-    comes back again, so a body key would loop forever past one page."""
-    body = {"filter_criteria": {"channel": {"type": "string", "op": "eq", "value": "voice"}}}
+def paged(method, path, body=None, limit=1000):
+    """Every item from a Retell paginated list endpoint ({items, has_more,
+    pagination_key}). `limit` and `pagination_key` are QUERY parameters: checked live
+    2026-11-18 on /v2/list-agents, a pagination_key in the JSON body is ignored and
+    page 1 comes back again, so a body key would loop forever past one page.
+    A response without `items` is an error, never an empty list."""
     out, key, seen = [], None, set()
     while True:
-        q = {"limit": 1000}
+        q = {"limit": limit}
         if key:
             q["pagination_key"] = key
-        d = call("POST", "/v2/list-agents?" + urllib.parse.urlencode(q), body)
+        d = call(method, path + "?" + urllib.parse.urlencode(q), body)
         if not isinstance(d, dict) or "items" not in d:
-            sys.exit("/v2/list-agents returned no 'items' - response shape changed; "
+            sys.exit(f"{path} returned no 'items' - response shape changed; "
                      "not treating this as an empty list")
         out.extend(d.get("items") or [])
         if not d.get("has_more"):
             return out
         key = d.get("pagination_key")
         if not key:
-            sys.exit("/v2/list-agents: has_more without pagination_key")
+            sys.exit(f"{path}: has_more without pagination_key")
         if key in seen:
-            sys.exit("/v2/list-agents: pagination_key repeated - stopping rather than looping")
+            sys.exit(f"{path}: pagination_key repeated - stopping rather than looping")
         seen.add(key)
+
+
+def list_agents():
+    """POST /v2/list-agents (GET /list-agents was removed 2026-07-31)."""
+    body = {"filter_criteria": {"channel": {"type": "string", "op": "eq", "value": "voice"}}}
+    return paged("POST", "/v2/list-agents", body)
+
+
+def list_phone_numbers():
+    """POST /v2/list-phone-numbers, the documented replacement for GET /list-phone-numbers
+    (removed with the 06/15/2026 legacy list endpoints). GET /v2/list-phone-numbers still
+    works but Retell says not to use it for new code, and it was read one page only."""
+    return paged("POST", "/v2/list-phone-numbers", {})
+
+
+def list_agent_versions(agent_id):
+    """GET /list-agent-versions/{agent_id}, the replacement for GET /get-agent-versions
+    (removed 09/15/2026). Items: version, is_published, last_modification_timestamp."""
+    return paged("GET", f"/list-agent-versions/{agent_id}", limit=1000)
+
+
+def version_summary(versions):
+    """(latest version, latest published version or None) from list_agent_versions."""
+    nums = [v.get("version") for v in versions if isinstance(v.get("version"), int)]
+    pub = [v.get("version") for v in versions
+           if v.get("is_published") and isinstance(v.get("version"), int)]
+    return (max(nums) if nums else None), (max(pub) if pub else None)
 
 
 def preflight():
@@ -600,7 +627,7 @@ def show_live(state):
     if "agent_id" not in state:
         return
     pins = []
-    for n in call("GET", "/v2/list-phone-numbers").get("items") or []:
+    for n in list_phone_numbers():
         for ia in n.get("inbound_agents") or []:
             if ia.get("agent_id") == state["agent_id"]:
                 pins.append((n.get("phone_number"), ia.get("agent_version"), ia.get("weight")))
@@ -776,6 +803,8 @@ def show():
             ok = a.get("webhook_url") == sink
             print(f"dev webhook check: webhook_url is the sink: {ok}"
                   + ("" if ok else "  <-- WARNING: this agent may deliver webhooks"))
+        latest, published = version_summary(list_agent_versions(state["agent_id"]))
+        print(f"VERSIONS: latest (draft) = {latest}, latest published = {published}")
     show_live(state)
     kb_status(state["kb_id"])
 
