@@ -116,10 +116,9 @@ PROFILES = {
                      "for those, callback_requested is false. "
                      "False if no details were collected.",
                  "callback_preference":
-                     "Whether the caller prefers a text or a call back. An answer to the "
-                     "text-or-call question that was transcribed as 'next' counts as text. "
-                     "either if the caller said either, both, whichever, or that they don't "
-                     "care. not_asked only if the question was never asked.",
+                     "text or call only if the caller volunteered a preference on their "
+                     "own; otherwise not_asked. The agent never asks how the caller wants "
+                     "to be contacted.",
                  "message_for":
                      "Who the message is for. insurance_team: any question about insurance, "
                      "including what insurance will cover for any treatment, implants included, "
