@@ -232,7 +232,7 @@ END_CALL_TOOL = {
     "type": "end_call",
     "name": "end_call",
     "description": "End the call in the same turn as your closing statement, which ends with "
-                   "Goodbye. Never call this in a turn that contains a question, and never "
+                   "Goodbye or Have a great day. Never call this in a turn that contains a question, and never "
                    "while the caller has asked you to hold.",
 }
 # 2 minutes: callers go to find their insurance card. Reminder settings are
