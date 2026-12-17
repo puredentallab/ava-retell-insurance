@@ -75,6 +75,11 @@ PROFILES = {
              # steps it down by 0.1 at a time (its example: 0.9 -> 0.8) and warns that
              # lower values make real interruptions harder. None = leave it alone.
              "interruption_sensitivity": 0.8,
+             # Agent timezone (IANA). Unset = America/Los_Angeles, which made 9:56 AM ET
+             # read as before opening on 2026-12-17 (v11 said "out of the office").
+             # The prompt also names {{current_time_America/New_York}} explicitly.
+             # None = leave the agent's setting alone.
+             "timezone": "America/New_York",
              # Prod-only pronunciation dictionary; None = PRONUNCIATION_DICTIONARY (dev).
              # Hauppauge /ˈhɔpɔɡ/ (HAW-pawg) from 2026-12-10: with /ˈhɔːpɒɡ/ the
              # 12:58 call recording had both vowels as a flat "ah" (HAH-pahg).
@@ -204,7 +209,7 @@ PROFILES = {
             "agent_name": "PD Front Desk v2 (dev)", "voice": "retell-Kate",
             "webhook_sink": DEV_WEBHOOK_SINK, "retention_days": None, "model_config": None,
             "reminder_trigger_ms": None, "pronunciation_dictionary": None,
-            "interruption_sensitivity": None,
+            "interruption_sensitivity": None, "timezone": None,
             "default_dynamic_variables": None,
             "post_call_descriptions": {}, "post_call_extra": [], "boosted_extra": [],
             "post_call_choices": {}, "begin_message": None},
@@ -231,8 +236,8 @@ def begin_message():
 END_CALL_TOOL = {
     "type": "end_call",
     "name": "end_call",
-    "description": "End the call in the same turn as your closing statement, which ends with "
-                   "Goodbye or Have a great day. Never call this in a turn that contains a question, and never "
+    "description": "End the call. Call this only when your turn ends with Goodbye or Have a great day, "
+                   "in the same turn as that closing. Never call it in a turn that asks anything, and never "
                    "while the caller has asked you to hold.",
 }
 # 2 minutes: callers go to find their insurance card. Reminder settings are
@@ -661,6 +666,7 @@ def show_live(state):
             "live_pronunciation_dictionary": a.get("pronunciation_dictionary"),
             "live_interruption_sensitivity": a.get("interruption_sensitivity"),
             "live_enable_backchannel": a.get("enable_backchannel"),
+            "live_timezone": a.get("timezone"),
         }, indent=2, ensure_ascii=False))
 
 
@@ -712,6 +718,8 @@ def update_agent():
         body["reminder_trigger_ms"] = PROFILES[PROFILE]["reminder_trigger_ms"]
     if PROFILES[PROFILE]["interruption_sensitivity"] is not None:
         body["interruption_sensitivity"] = PROFILES[PROFILE]["interruption_sensitivity"]
+    if PROFILES[PROFILE]["timezone"] is not None:
+        body["timezone"] = PROFILES[PROFILE]["timezone"]
     if PROFILES[PROFILE]["webhook_sink"]:
         body["webhook_url"] = PROFILES[PROFILE]["webhook_sink"]
         body["webhook_events"] = ["call_analyzed"]
@@ -794,6 +802,9 @@ def show():
             "custom_stt_config": a.get("custom_stt_config"),
             "vocab_specialization": a.get("vocab_specialization"),
             "denoising_mode": a.get("denoising_mode"),
+            "timezone": a.get("timezone"),
+            "timezone_matches_local": PROFILES[PROFILE]["timezone"] is None
+                or a.get("timezone") == PROFILES[PROFILE]["timezone"],
             "is_published": a.get("is_published"),
             "version": a.get("version"),
         }, indent=2, ensure_ascii=False))

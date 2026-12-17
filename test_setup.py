@@ -101,5 +101,101 @@ class TestNoRemovedEndpoint(unittest.TestCase):
         self.assertNotIn('call("GET", "/v2/list-phone-numbers")', src)
 
 
+# Spoken lines: every double-quoted string in the prompt and every "You:" line in
+# the examples, plus the begin message and the end_call description.
+BANNED = re.compile(
+    r"not\s+in[-\s]network|out[-\s]of[-\s]network|"
+    r"\b(?:don'?t|do\s+not|doesn'?t|does\s+not|we\s+aren'?t)\s+(?:participate|take|accept)",
+    re.I)
+NO_NETWORK_LINE = ("Our team will go over your plan and your options with you. Let me get a few "
+                   "details so they can follow up. What's your full name?")
+
+
+def spoken_lines(prompt):
+    quoted = re.findall(r'"([^"\n]+)"', prompt)
+    you = [ln[4:].strip() for ln in prompt.splitlines() if ln.startswith("You:")]
+    return quoted + you
+
+
+class TestNoOutOfNetworkWording(unittest.TestCase):
+    def setUp(self):
+        S.set_profile("prod")
+        self.prompt = S.PROMPT.read_text()
+
+    def test_extractor_finds_lines(self):
+        lines = spoken_lines(self.prompt)
+        self.assertIn(NO_NETWORK_LINE, lines)
+        self.assertTrue(any(l.startswith("No problem. Thanks, Dana.") for l in lines))
+
+    def test_banned_regex_catches_variants(self):
+        for s in ("We're not in network with that plan", "That plan is out-of-network",
+                  "we don't take Fidelis", "We do not accept that", "we don't participate"):
+            self.assertRegex(s, BANNED)
+        self.assertNotRegex(NO_NETWORK_LINE, BANNED)
+
+    def test_no_banned_phrase_in_any_spoken_line(self):
+        lines = spoken_lines(self.prompt) + [S.begin_message(), S.END_CALL_TOOL["description"]]
+        hits = [l for l in lines if BANNED.search(l)]
+        self.assertEqual(hits, [])
+
+    def test_pressed_line_and_employer_rule_present(self):
+        self.assertIn("\"I don't want to give you the wrong answer, so our team will confirm that "
+                      "with you when they call.\"", self.prompt)
+        self.assertIn("Healthplex HMO hears only the no-network-statement line", self.prompt)
+        self.assertIn('answers "Medicare" to the employer question hears nothing about network status',
+                      self.prompt)
+        self.assertIn('"Happy to check. Which office do you go to, or plan to visit?"', self.prompt)
+
+
+class TestAgreedWording(unittest.TestCase):
+    def setUp(self):
+        S.set_profile("prod")
+        self.prompt = S.PROMPT.read_text()
+
+    def test_clock_is_eastern(self):
+        self.assertNotIn("{{current_time}}", self.prompt)
+        self.assertGreaterEqual(self.prompt.count("{{current_time_America/New_York}}"), 2)
+
+    def test_live_person_lines(self):
+        for s in ("\"I'm sorry, our insurance team is with other patients right now. One of them will "
+                  "call you back as soon as they can. Can I get your name?\"",
+                  "\"I'm sorry, our insurance team is out of the office right now. One of them will "
+                  "call you back as soon as they can. Can I get your name?\"",
+                  "\"It's so the team knows who to call back.\"",
+                  '"Our team may have been trying to reach you. Can I get your name so the right '
+                  'person calls you back?"'):
+            self.assertEqual(self.prompt.count(s), 1, s)
+        self.assertNotIn("I'm sorry about that", self.prompt)
+        self.assertNotIn("I'll make sure one of them", self.prompt)
+
+    def test_end_call_description(self):
+        d = S.END_CALL_TOOL["description"]
+        self.assertIn("only when your turn ends with Goodbye or Have a great day", d)
+        self.assertIn("Never call it in a turn that asks anything", d)
+
+
+class TestUpdateAgentTimezone(unittest.TestCase):
+    def test_prod_sends_timezone_and_never_voice(self):
+        S.set_profile("prod")
+        sent = []
+
+        def fake(method, path, body=None):
+            sent.append((method, path, body))
+            return {"voice_id": S.CURRENT_VOICE}
+        with mock.patch.object(S, "call", fake), \
+                mock.patch.object(S, "load_state", return_value={"agent_id": "agent_x", "llm_id": "llm_x"}), \
+                mock.patch.object(S, "show"), mock.patch("builtins.print"):
+            S.update_agent()
+        patch = [b for m, p, b in sent if m == "PATCH"]
+        self.assertEqual(len(patch), 1)
+        self.assertEqual(patch[0]["timezone"], "America/New_York")
+        self.assertNotIn("voice_id", patch[0])
+        self.assertNotIn("model", patch[0])
+        self.assertFalse(any("publish" in p for m, p, b in sent))
+
+    def test_dev_leaves_timezone_alone(self):
+        self.assertIsNone(S.PROFILES["dev"]["timezone"])
+
+
 if __name__ == "__main__":
     unittest.main()
