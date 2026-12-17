@@ -197,5 +197,40 @@ class TestUpdateAgentTimezone(unittest.TestCase):
         self.assertIsNone(S.PROFILES["dev"]["timezone"])
 
 
+class TestFirstV12CallFixes(unittest.TestCase):
+    """Fixes from the first v12 call: wrong closing, stacked transition, re-asked item."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.prompt = S.PROMPT.read_text()
+
+    def test_message_taken_once_name_and_number(self):
+        self.assertIn("Once you have the caller's name and callback number, the message is taken.", self.prompt)
+        self.assertIn('Never use the "just give us a call" line once you have a name and a callback number.',
+                      self.prompt)
+        self.assertIn("gave no name or no callback number may hear", self.prompt)
+        self.assertNotIn("declined to leave details may hear", self.prompt)
+
+    def test_neutral_line_never_after_in_network_answer(self):
+        self.assertIn("never after \"We participate with...\"", self.prompt)
+        for line in spoken_lines(self.prompt):
+            if "We participate" in line:
+                self.assertNotIn("Our team will go over your plan and your options", line)
+
+    def test_example_turns_at_most_two_sentences_plus_question(self):
+        for line in spoken_lines(self.prompt):
+            if not line.endswith("?") or line.startswith(("Do you know", "Is it")):
+                continue
+            sentences = [s for s in re.split(r"(?<=[.!])\s+", line) if s and not s.endswith("?")]
+            self.assertLessEqual(len(sentences), 2, line)
+
+    def test_no_reask_after_callback_request_or_decline(self):
+        self.assertIn("if the caller answers with a callback request, or declines the item, never ask "
+                      "that item again", self.prompt)
+        self.assertIn("The employer, card and group number questions are optional: never ask any of "
+                      "them twice.", self.prompt)
+        self.assertIn("say this short line at most once per call", self.prompt)
+
+
 if __name__ == "__main__":
     unittest.main()
