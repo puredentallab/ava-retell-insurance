@@ -105,10 +105,11 @@ class TestNoRemovedEndpoint(unittest.TestCase):
 # the examples, plus the begin message and the end_call description.
 BANNED = re.compile(
     r"not\s+in[-\s]network|out[-\s]of[-\s]network|"
-    r"\b(?:don'?t|do\s+not|doesn'?t|does\s+not|we\s+aren'?t)\s+(?:participate|take|accept)",
+    r"\b(?:don'?t|do\s+not|doesn'?t|does\s+not|we\s+aren'?t)\s+(?:participate|take|accept)|"
+    # hedged network wording (2026-12-18): "most ... plans, but not all", "some plans", ...
+    r"but\s+not\s+all|\bmost\b[^.?!\n]{0,40}\bplans\b|\bsome\s+plans\b|depending\s+on\s+(?:your|the)\s+plan",
     re.I)
-NO_NETWORK_LINE = ("Our team will go over your plan and your options with you. Let me get a few "
-                   "details so they can follow up. What's your full name?")
+NO_NETWORK_LINE = "Our team will check your plan and go over it with you."
 
 
 def spoken_lines(prompt):
@@ -129,9 +130,13 @@ class TestNoOutOfNetworkWording(unittest.TestCase):
 
     def test_banned_regex_catches_variants(self):
         for s in ("We're not in network with that plan", "That plan is out-of-network",
-                  "we don't take Fidelis", "We do not accept that", "we don't participate"):
+                  "we don't take Fidelis", "We do not accept that", "we don't participate",
+                  "We participate with most Blue Cross Blue Shield plans, but not all",
+                  "We participate with some plans", "most Delta Dental plans",
+                  "It's covered depending on your plan"):
             self.assertRegex(s, BANNED)
         self.assertNotRegex(NO_NETWORK_LINE, BANNED)
+        self.assertNotRegex("Yes, we participate with Delta Dental.", BANNED)
 
     def test_no_banned_phrase_in_any_spoken_line(self):
         lines = spoken_lines(self.prompt) + [S.begin_message(), S.END_CALL_TOOL["description"]]
@@ -211,7 +216,7 @@ class TestFirstV12CallFixes(unittest.TestCase):
         self.assertNotIn("declined to leave details may hear", self.prompt)
 
     def test_neutral_line_never_after_in_network_answer(self):
-        self.assertIn("never after \"We participate with...\"", self.prompt)
+        self.assertIn("never after \"Yes, we participate with...\"", self.prompt)
         for line in spoken_lines(self.prompt):
             if "We participate" in line:
                 self.assertNotIn("Our team will go over your plan and your options", line)
@@ -316,7 +321,7 @@ class TestReviewFixesDec18(unittest.TestCase):
         self.assertIn("say the goodbye only in a later turn, after they reply", self.p)
         self.assertIn('"Uh," or "Um,"', self.p)
         self.assertIn("For every message for the surgical coordinator", self.p)
-        self.assertIn('"Which insurance do you have?" is a turn of its own', self.p)
+        self.assertIn('"The coordinator will go over that with you at your consultation."', self.p)
         self.assertIn('say only "Are you still there?" once', self.p)
 
 
@@ -364,6 +369,35 @@ class TestReturnedCalls(unittest.TestCase):
         self.assertIn("A caller returning a call from the office", f["message_for"]["description"])
         self.assertIn("-> insurance_team", f["message_for"]["description"])
         self.assertIn("'Returning a call from the office'", f["insurance_question"]["description"])
+
+
+class TestNetworkOnlyWhenAsked(unittest.TestCase):
+    """Network commentary only when asked; plain yes or the check line (2026-12-18)."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.p = S.PROMPT.read_text()
+
+    def test_no_hedged_wording_anywhere(self):
+        for s in ("but not all", "We participate with most", "most Delta Dental plans",
+                  "will check yours for you"):
+            self.assertNotIn(s, self.p)
+
+    def test_the_rule(self):
+        self.assertIn("say anything about network status only when the caller explicitly asked", self.p)
+        self.assertIn("the carrier is just one of the details, say nothing about network", self.p)
+        self.assertIn('Say only "Yes, we participate with CARRIER."', self.p)
+        self.assertIn("No hedge, no \"but\", nothing about the team checking.", self.p)
+        self.assertIn('"Our team will check your plan and go over it with you."', self.p)
+        self.assertIn("or a Hauppauge or Garden City caller - is the no-network-statement case", self.p)
+        self.assertIn("never ask it twice", self.p)
+        self.assertIn("never ask it of a caller who did not ask whether we take their plan", self.p)
+
+    def test_examples(self):
+        you = [ln for ln in self.p.splitlines() if ln.startswith("You: ")]
+        self.assertIn("You: Yes, we participate with Blue Cross Blue Shield. What's your full name?", you)
+        self.assertIn("You: Our team will check your plan and go over it with you. What's your full name?",
+                      you)
 
 
 if __name__ == "__main__":
