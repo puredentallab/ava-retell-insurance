@@ -237,8 +237,9 @@ END_CALL_TOOL = {
     "type": "end_call",
     "name": "end_call",
     "description": "End the call. Call this only when your turn ends with Goodbye or Have a great day, "
-                   "in the same turn as that closing. Never call it in a turn that asks anything, and never "
-                   "while the caller has asked you to hold.",
+                   "in the same turn as that closing. Never call it in a turn that asks anything, reads "
+                   "back a number or asks the caller to confirm something - wait for their answer first - "
+                   "and never while the caller has asked you to hold.",
 }
 # 2 minutes: callers go to find their insurance card. Reminder settings are
 # Retell's (not set by this script); `show` prints them.

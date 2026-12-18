@@ -261,5 +261,65 @@ class TestFrontDeskDob(unittest.TestCase):
         self.assertIn("do not ask for a date of birth", info.lower(), "still excluded there")
 
 
+class TestReviewFixesDec18(unittest.TestCase):
+    """v13/v14 review fixes (2026-12-18)."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.p = S.PROMPT.read_text()
+
+    def _section(self, title):
+        i = self.p.index(title)
+        return self.p[i:self.p.index("\n## ", i + 5)]
+
+    def test_insurance_question_is_never_a_live_person_request(self):
+        live = self._section("## Requests for a live person")
+        self.assertIn('"Do you take Medicaid?"', live)
+        self.assertIn("is never a request for a live person", live)
+        self.assertIn("only when the caller explicitly asks to speak to someone", live)
+
+    def test_named_person_stays_front_desk(self):
+        fd = self._section("## Front desk messages")
+        for s in ("even when the reason is insurance, a claim or coverage",
+                  "do not ask which insurance they have", "Item 9 never applies here",
+                  "which names no coordinator"):
+            self.assertIn(s, fd)
+
+    def test_short_numbers_are_never_read_back_and_no_end_call_after_a_question(self):
+        self.assertIn("is never read back, not even in part", self.p)
+        self.assertIn("Never end the call in a turn that reads back a number or asks anything.", self.p)
+        d = S.END_CALL_TOOL["description"]
+        self.assertIn("reads back a number", d)
+        self.assertIn("Never call it in a turn that asks anything", d)
+
+    def test_at_most_twice_and_no_name_reask(self):
+        self.assertIn("Ask any item at most twice in the whole call, the office included", self.p)
+        self.assertIn("Never ask for a name or a last name the caller has already answered", self.p)
+
+    def test_parent_child_and_dob_acknowledgement(self):
+        self.assertIn("the patient is the child", self.p)
+        self.assertIn("Never insist on the caller's own date of birth", self.p)
+        self.assertIn('"No problem." is only for a decline or a hesitation', self.p)
+
+    def test_no_stacked_promise_and_no_transition_after_the_live_line(self):
+        self.assertIn('never starts with "One of them will call you back as soon as they can."', self.p)
+        self.assertIn("After the live-person line, every later answer goes straight to the next question",
+                      self.p)
+
+    def test_shopping_split_and_no_carrier_question(self):
+        self.assertIn('"Our team will go over the details with you. What\'s your full name?"', self.p)
+        self.assertIn("never in the same turn as the carrier list", self.p)
+        self.assertIn('never ask "Which insurance carrier and plan do you have?" of a caller who is '
+                      "shopping", self.p)
+        self.assertNotIn("I'll take a few details so they can reach out. What's your full name?", self.p)
+
+    def test_closing_questions_fillers_and_surgical_coordinator(self):
+        self.assertIn("say the goodbye only in a later turn, after they reply", self.p)
+        self.assertIn('"Uh," or "Um,"', self.p)
+        self.assertIn("For every message for the surgical coordinator", self.p)
+        self.assertIn('"Which insurance do you have?" is a turn of its own', self.p)
+        self.assertIn('say only "Are you still there?" once', self.p)
+
+
 if __name__ == "__main__":
     unittest.main()
