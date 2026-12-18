@@ -400,5 +400,79 @@ class TestNetworkOnlyWhenAsked(unittest.TestCase):
                       you)
 
 
+class TestLivePersonOnly(unittest.TestCase):
+    """Live-person callers: name, number, reason, closing (2026-12-18)."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        p = S.PROMPT.read_text()
+        i = p.index("## Requests for a live person")
+        self.sec = p[i:p.index("\n## ", i + 5)]
+
+    def test_reason_is_always_next(self):
+        self.assertIn('your next question is always "What\'s it regarding?", unless the caller already '
+                      "gave a reason", self.sec)
+
+    def test_no_intake_for_a_person_only_caller(self):
+        self.assertIn("no office, date of birth, insurance, employer, card or group number questions, "
+                      "unless they ask an insurance question or volunteer that they want their plan "
+                      "checked", self.sec)
+
+    def test_interruptions_during_the_line(self):
+        self.assertIn('"How much?"', self.sec)
+        self.assertIn("answer it or acknowledge it in a few words before your next question", self.sec)
+
+
+ACK_OPENER = re.compile(r"^(Got it|Okay|OK|Alright|All right|Perfect|Great|Sure|No problem|Thank you|"
+                        r"Thanks(?!, (?:[A-Z]\w*|\[the caller's first name\])\.))\b", re.I)
+
+
+class TestFewerAcknowledgements(unittest.TestCase):
+    """Item 11 (2026-12-18): no default "Got it."; at most one opener per dialogue."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.p = S.PROMPT.read_text()
+
+    def _dialogues(self):
+        i = self.p.index("## Example of the pacing to follow")
+        sec = self.p[i:]
+        out, cur = [], []
+        for ln in sec.splitlines():
+            if ln.startswith("You: "):
+                cur.append(ln[5:])
+            elif not ln.startswith("Caller: ") and cur:
+                out.append(cur)
+                cur = []
+        if cur:
+            out.append(cur)
+        return out
+
+    def test_examples_have_at_most_one_opener_and_never_two_in_a_row(self):
+        dialogues = self._dialogues()
+        self.assertGreaterEqual(len(dialogues), 2)
+        for d in dialogues:
+            flags = [bool(ACK_OPENER.match(x)) for x in d]
+            self.assertLessEqual(sum(flags), 1, d)
+            self.assertFalse(any(a and b for a, b in zip(flags, flags[1:])), d)
+
+    def test_the_closing_thanks_is_not_an_opener(self):
+        self.assertIsNone(ACK_OPENER.match("Thanks, Dana. Our insurance team will call you back."))
+        self.assertIsNotNone(ACK_OPENER.match("Got it. Which office do you go to?"))
+        self.assertIsNotNone(ACK_OPENER.match("Thanks. What's your date of birth?"))
+
+    def test_the_rule(self):
+        self.assertIn("By default, no acknowledgment at all", self.p)
+        self.assertIn("never two turns in a row that start with one", self.p)
+        self.assertIn('Every opener counts: "Got it", "Okay", "Alright", "Perfect", "Great", "Sure", '
+                      '"Thanks" and "Thank you"', self.p)
+        self.assertNotIn('use a single word such as "Okay" or "Got it"', self.p)
+        self.assertNotIn('"Okay. Thank you for calling Pure Dental. Goodbye."', self.p)
+
+    def test_no_spoken_line_starts_with_got_it(self):
+        for q in spoken_lines(self.p):
+            self.assertFalse(q.startswith("Got it") and len(q) > len("Got it."), q)
+
+
 if __name__ == "__main__":
     unittest.main()
