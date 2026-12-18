@@ -142,7 +142,8 @@ PROFILES = {
                      "matter -> insurance_team; otherwise front_desk. If one message holds both "
                      "an insurance or cost question and another request, and the caller did not "
                      "ask for a person by name, choose the team for the insurance or cost "
-                     "question. none: no message was taken.",
+                     "question. A caller returning a call from the office (a returned or "
+                     "missed call, 'you called me') -> insurance_team. none: no message was taken.",
                  "insurance_question":
                      "The caller's question in one or two sentences; for a front desk message, "
                      "the caller's request. If the caller asked for a person by name, start with "
@@ -157,7 +158,11 @@ PROFILES = {
                      "declined a callback.'; empty if the caller said nothing. "
                      "A caller who is looking for or shopping for insurance, or asked which "
                      "insurance is best: start with 'Shopping for insurance', for example "
-                     "'Shopping for insurance; asked which plan is best for Manorville.'",
+                     "'Shopping for insurance; asked which plan is best for Manorville.' "
+                     "A caller returning a call from the office: start with 'Returning a call "
+                     "from the office', then anything the caller volunteered (who called, why), "
+                     "for example 'Returning a call from the office; thinks it was about her "
+                     "Aetna claim.'",
                  "carrier":
                      "Insurance carrier and plan the caller asked about, including a plan or "
                      "program name the caller gave in answer to the employer or union question "

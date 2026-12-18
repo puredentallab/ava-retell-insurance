@@ -162,8 +162,7 @@ class TestAgreedWording(unittest.TestCase):
                   "\"I'm sorry, our insurance team is out of the office right now. One of them will "
                   "call you back as soon as they can. Can I get your name?\"",
                   "\"It's so the team knows who to call back.\"",
-                  '"Our team may have been trying to reach you. Can I get your name so the right '
-                  'person calls you back?"'):
+                  '"Our team may have been trying to reach you. Can I get your name?"'):
             self.assertEqual(self.prompt.count(s), 1, s)
         self.assertNotIn("I'm sorry about that", self.prompt)
         self.assertNotIn("I'll make sure one of them", self.prompt)
@@ -319,6 +318,52 @@ class TestReviewFixesDec18(unittest.TestCase):
         self.assertIn("For every message for the surgical coordinator", self.p)
         self.assertIn('"Which insurance do you have?" is a turn of its own', self.p)
         self.assertIn('say only "Are you still there?" once', self.p)
+
+
+class TestReturnedCalls(unittest.TestCase):
+    """Returned calls: the shortest path (2026-12-18)."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.p = S.PROMPT.read_text()
+        i = self.p.index("## Returned calls")
+        self.sec = self.p[i:self.p.index("\n## ", i + 5)]
+        self.quoted = re.findall(r'"([^"\n]+)"', self.sec)
+
+    def test_at_most_two_questions_on_the_path(self):
+        # quoted only to forbid them: "What's it regarding?", "And your last name?"
+        asks = [q for q in self.quoted if q.endswith("?") and q not in (
+            "What's it regarding?", "And your last name?")]
+        self.assertIn('never ask "And your last name?" here', self.sec)
+        # the name question, and the number (caller-ID offer, or asking when there is none)
+        self.assertEqual(asks, ["Our team may have been trying to reach you. Can I get your name?",
+                                "I see you're calling from ... Is that the best number to reach you?",
+                                "What's the best number to reach you?"])
+
+    def test_none_of_the_excluded_questions_is_asked(self):
+        spoken = [q for q in self.quoted if q != "What's it regarding?"]
+        for bad in ("Which office", "date of birth", "Which insurance", "carrier", "employer",
+                    "insurance card", "group number"):
+            for q in spoken:
+                self.assertNotIn(bad.lower(), q.lower(), q)
+        self.assertIn('or "What\'s it regarding?"', self.sec, "listed only as never to ask")
+
+    def test_closing_and_priority(self):
+        self.assertIn('"Thanks, [the caller\'s first name]. I\'ll let the team know you called back. '
+                      'Have a great day."', self.sec)
+        self.assertIn('"Thanks. I\'ll let the team know you called back. Have a great day."', self.sec)
+        self.assertIn("takes priority over Requests for a live person", self.sec)
+        live = self.p[self.p.index("## Requests for a live person"):]
+        self.assertIn("follows Returned calls instead, even if they also asked for a person", live)
+        self.assertIn("10. A caller who is returning a call", self.p)
+        self.assertNotIn("Can I get your name so the right person calls you back?", self.p)
+        self.assertIn("by mistake", self.sec)
+
+    def test_post_call_fields_route_and_request(self):
+        f = {x["name"]: x for x in S.post_call_fields()}
+        self.assertIn("A caller returning a call from the office", f["message_for"]["description"])
+        self.assertIn("-> insurance_team", f["message_for"]["description"])
+        self.assertIn("'Returning a call from the office'", f["insurance_question"]["description"])
 
 
 if __name__ == "__main__":
