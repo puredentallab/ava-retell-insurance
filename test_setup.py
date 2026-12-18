@@ -232,5 +232,34 @@ class TestFirstV12CallFixes(unittest.TestCase):
         self.assertIn("say this short line at most once per call", self.prompt)
 
 
+class TestFrontDeskDob(unittest.TestCase):
+    """Front desk messages ask for the date of birth once, as optional."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.prompt = S.PROMPT.read_text()
+        start = self.prompt.index("## Front desk messages")
+        self.fd = self.prompt[start:self.prompt.index("\n## ", start + 5)]
+
+    def test_asked_once_as_optional_with_the_agreed_line(self):
+        q = '"And your date of birth, so we can pull up your record?"'
+        self.assertEqual(self.prompt.count(q), 1)
+        self.assertIn(q, self.fd)
+        self.assertIn("Never ask it twice and never say it is required.", self.fd)
+        self.assertIn('calling for someone else, or is only passing on information, say "No problem."',
+                      self.fd)
+        self.assertIn('"What year were you born?"', self.fd, "the year check is kept")
+
+    def test_no_longer_forbidden_for_front_desk(self):
+        self.assertNotIn("never for a front desk message", self.prompt)
+        self.assertNotIn("3. Do not ask for the date of birth", self.fd)
+
+    def test_not_added_to_information_only_flow(self):
+        start = self.prompt.index("## Information-only and third-party callers")
+        info = self.prompt[start:self.prompt.index("\n## ", start + 5)]
+        self.assertNotIn("pull up your record", info)
+        self.assertIn("do not ask for a date of birth", info.lower(), "still excluded there")
+
+
 if __name__ == "__main__":
     unittest.main()
