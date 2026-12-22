@@ -104,6 +104,17 @@ PROFILES = {
              "default_dynamic_variables": {},
              # Prod-only post-call field descriptions (dev keeps POST_CALL_FIELDS as is).
              "post_call_descriptions": {
+                 # 2026-12-22: of 248 stored calls, 9 had an empty name although the
+                 # caller answered the name question, 1 held an office/company word and
+                 # up to 4 a staff member's name the caller did not give as their own.
+                 "caller_name":
+                     "The caller's OWN first and last name, as the caller said it about "
+                     "themselves (for example in answer to \"Can I get your name?\"). If they "
+                     "gave only a first name, just that. Never the name of the person they "
+                     "asked for or asked to speak with (a staff member, a doctor or a "
+                     "coordinator); never an office or location, an insurance carrier, a "
+                     "company, a lab or a department. Empty if the caller did not give "
+                     "their own name.",
                  "answered_from_knowledge_base":
                      "True if the agent gave the caller a substantive answer to their question, "
                      "whether from the plan list or from its approved wording (for example the "

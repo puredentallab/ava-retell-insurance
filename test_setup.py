@@ -476,3 +476,23 @@ class TestFewerAcknowledgements(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCallerNameField(unittest.TestCase):
+    """2026-12-22: the caller's own name only - never the person asked for,
+    an office, a carrier or a company; empty if not given."""
+
+    def test_prod_caller_name_description(self):
+        import retell_insurance_setup as s
+        old = s.PROFILE
+        try:
+            s.PROFILE = "prod"
+            (f,) = [f for f in s.post_call_fields() if f["name"] == "caller_name"]
+        finally:
+            s.PROFILE = old
+        d = f["description"]
+        self.assertEqual(f["type"], "string")
+        for want in ("OWN first and last name", "Never the name of the person they asked for",
+                     "never an office", "insurance carrier", "a company",
+                     "Empty if the caller did not give their own name"):
+            self.assertIn(want, d)
