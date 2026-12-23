@@ -553,9 +553,9 @@ class TestRecordingsAndCannotHear(unittest.TestCase):
 
     def test_recordings_end_with_no_message(self):
         self.assertIn('say only "Thank you for calling Pure Dental. Goodbye." and end the call in '
-                      'the same turn. Take no message and ask nothing.', self.sec)
-        for sign in ("a survey", '"press" or "say"', "a keypad menu", "a sales or marketing robocall",
-                     "the same scripted line repeated word for word"):
+                      'the same turn: take no message and ask nothing else.', self.sec)
+        for sign in ("a survey", '"press" or "say"', "a sales or marketing robocall",
+                     "the same line repeated word for word"):
             self.assertIn(sign, self.sec)
         self.assertIn("A real person who is hard to hear", self.sec)
         self.assertIn("is not a recording", self.sec)
@@ -584,7 +584,8 @@ class TestRecordingsAndCannotHear(unittest.TestCase):
         self.assertIn("could not hear", f["message_for"]["description"])
         self.assertIn("could not hear", f["callback_requested"]["description"])
         names = [x["name"] for x in S.post_call_fields()]
-        self.assertEqual(names[-1], "automated_call", "added last; no existing field moves")
+        self.assertEqual(names[-2:], ["automated_call", "asked_for_person"],
+                         "added last; no existing field moves")
 
 
 class TestNoOpenersAndPersonOnly(unittest.TestCase):
@@ -677,3 +678,70 @@ class TestShortLivePersonLine(unittest.TestCase):
         self.assertIn("You: Our insurance team is with other patients, but they'll call you back. "
                       "Can I get your name?\nCaller:", ex)
         self.assertNotIn("sorry", ex.lower())
+
+
+class TestKeyPressRecordingAndNameRefused(unittest.TestCase):
+    """2026-12-23: v20 took a caller's key press for a recording and hung up.
+    These check the instructions Ava gets, not the model's behaviour."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.p = S.PROMPT.read_text()
+        def sec(h):
+            i = self.p.index(h)
+            return self.p[i:self.p.index("\n## ", i + 5)]
+        self.rec = sec("## Recordings and callers you cannot hear")
+        self.live = sec("## Requests for a live person")
+        self.f = {x["name"]: x["description"] for x in S.post_call_fields()}
+
+    def test_key_press_during_the_greeting(self):
+        self.assertIn("always means a person. Never treat it as a recording and never end the call "
+                      "because of it, at any point in the call, including during or right after "
+                      'the greeting. Say only "How can I help you?" and wait.', self.rec)
+        self.assertIn("Never decide that a call is a recording during the greeting or in your "
+                      "first turn after it", self.rec)
+
+    def test_key_press_mid_call(self):
+        self.assertIn("continue with whatever is still missing and never ask again for anything "
+                      "they already gave", self.rec)
+        self.assertIn("digits pressed in answer to your question for a phone number are their "
+                      "answer", self.rec)
+
+    def test_one_scripted_line_only_is_not_a_recording(self):
+        self.assertIn("After the first scripted line, say only \"How can I help you?\" and wait.",
+                      self.rec)
+        self.assertIn("If you are not sure, treat the caller as a person.", self.rec)
+        self.assertIn("only one scripted line", self.f["automated_call"])
+
+    def test_a_real_survey_needs_two_lines_and_no_reply(self):
+        self.assertIn("only after at least two separate scripted lines, in two separate turns, "
+                      "with your question in between and no reply to it", self.rec)
+        self.assertIn("at least two separate scripted lines", self.f["automated_call"])
+
+    def test_keypad_menu_is_no_sign_anywhere(self):
+        for text in (self.p, *self.f.values()):
+            self.assertNotIn("keypad menu", text)
+        self.assertIn("False if the caller pressed any key", self.f["automated_call"])
+
+    def test_name_refused_then_number_accepted(self):
+        self.assertIn("do not end the call and do not ask for the name again. Make one offer, once "
+                      "per call.", self.live)
+        self.assertIn('say only "Can our team call you back at this number?" Otherwise say only '
+                      '"What\'s the best number to reach you?"', self.live)
+        self.assertIn('close with "Thanks. Our insurance team will call you back as soon as they '
+                      'can. Have a great day."', self.live)
+        self.assertIn("a callback for the insurance team without a name", self.live)
+        self.assertIn("agreed to be called back", self.f["message_taken"])
+        self.assertIn("agreed to a callback -> insurance_team", self.f["message_for"])
+        self.assertIn("agreed to a callback", self.f["callback_requested"])
+        self.assertIn("Can our team", self.f["callback_number"])
+
+    def test_both_refused(self):
+        self.assertIn('Only if they decline this offer too, say only "Thank you for calling Pure '
+                      'Dental. Goodbye."', self.live)
+
+    def test_no_other_rule_ends_the_call_at_the_refused_name(self):
+        self.assertNotIn("If the caller refuses to leave a message or says they only want a live "
+                         "person, do not push", self.p)
+        self.assertNotIn("Everyone else, including a caller who wanted a live person or", self.p)
+        self.assertGreaterEqual(self.p.count("callback offer"), 4)
