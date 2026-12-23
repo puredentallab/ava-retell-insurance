@@ -496,3 +496,39 @@ class TestCallerNameField(unittest.TestCase):
                      "never an office", "insurance carrier", "a company",
                      "Empty if the caller did not give their own name"):
             self.assertIn(want, d)
+
+
+class TestHolidays(unittest.TestCase):
+    """2026-12-23: every office closed Fri Dec 25, 2026 and Fri Jan 1, 2027;
+    Dec 24 and Dec 31 are normal full days."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.p = S.PROMPT.read_text()
+        i = self.p.index("## Office hours and addresses")
+        self.hours = self.p[i:self.p.index("\n## ", i + 5)]
+        i = self.p.index("## Requests for a live person")
+        self.live = self.p[i:self.p.index("\n## ", i + 5)]
+
+    def test_both_holidays_closed_all_day(self):
+        self.assertIn("every office is closed all day on Friday, December 25, 2026 (Christmas Day) "
+                      "and on Friday, January 1, 2027 (New Year's Day)", self.hours)
+
+    def test_the_days_either_side_are_normal(self):
+        self.assertIn("Thursday, December 24 and Thursday, December 31 are normal full days, "
+                      "8 AM to 7 PM", self.hours)
+        self.assertNotIn("December 26", self.p)
+        self.assertNotIn("January 2", self.p)
+
+    def test_hours_answer_names_the_holidays_then_regular_hours(self):
+        self.assertIn("say we are closed on Christmas Day and New Year's Day, then give the regular "
+                      "hours for the office they asked about", self.hours)
+        self.assertIn("You do not know any other holiday hours", self.hours)
+        self.assertNotIn("You do not know holiday hours", self.p)
+
+    def test_live_person_line_is_out_of_office_all_day_on_a_holiday(self):
+        self.assertIn("8 AM to 7 PM, except the holidays under Office hours and addresses, say "
+                      "\"I'm sorry, our insurance team is with other patients right now.", self.live)
+        self.assertIn("and all day on Christmas Day, December 25, 2026, and New Year's Day, "
+                      "January 1, 2027, say \"I'm sorry, our insurance team is out of the office "
+                      "right now.", self.live)
