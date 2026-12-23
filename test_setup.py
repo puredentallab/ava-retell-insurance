@@ -532,3 +532,50 @@ class TestHolidays(unittest.TestCase):
         self.assertIn("and all day on Christmas Day, December 25, 2026, and New Year's Day, "
                       "January 1, 2027, say \"I'm sorry, our insurance team is out of the office "
                       "right now.", self.live)
+
+
+class TestRecordingsAndCannotHear(unittest.TestCase):
+    """2026-12-23: robocalls end at once with no message; at most two
+    requests to repeat in a row, then the call ends by caller ID."""
+
+    def setUp(self):
+        S.set_profile("prod")
+        p = S.PROMPT.read_text()
+        i = p.index("## Recordings and callers you cannot hear")
+        self.sec = p[i:p.index("\n## ", i + 5)]
+        self.p = p
+
+    def test_recordings_end_with_no_message(self):
+        self.assertIn('say only "Thank you for calling Pure Dental. Goodbye." and end the call in '
+                      'the same turn. Take no message and ask nothing.', self.sec)
+        for sign in ("a survey", '"press" or "say"', "a keypad menu", "a sales or marketing robocall",
+                     "the same scripted line repeated word for word"):
+            self.assertIn(sign, self.sec)
+        self.assertIn("A real person who is hard to hear", self.sec)
+        self.assertIn("is not a recording", self.sec)
+
+    def test_at_most_twice_then_the_two_closings(self):
+        self.assertIn('never say "I didn\'t quite catch that"', self.sec)
+        self.assertIn("more than twice in a row", self.sec)
+        self.assertIn("On the third miss in a row, end the call", self.sec)
+        self.assertIn('"I\'m having trouble hearing you. Our team will call you back at this '
+                      'number. Goodbye."', self.sec)
+        self.assertIn('"I\'m having trouble hearing you. Please try calling us again. Goodbye."',
+                      self.sec)
+        self.assertIn("exactly a plus sign, 1 and 10 digits", self.sec)
+        self.assertIn("Never ask the caller to repeat more than twice in a row", self.p)
+        # both closings end with Goodbye, so the end_call tool's rule allows them
+        self.assertIn("Goodbye", S.END_CALL_TOOL["description"])
+
+    def test_post_call_fields(self):
+        f = {x["name"]: x for x in S.post_call_fields()}
+        self.assertEqual(f["automated_call"]["type"], "boolean")
+        self.assertIn("No callback is needed", f["automated_call"]["description"])
+        self.assertIn("False for any real person", f["automated_call"]["description"])
+        self.assertIn("False for an automated call", f["message_taken"]["description"])
+        self.assertIn("Could not hear the caller, please call back",
+                      f["insurance_question"]["description"])
+        self.assertIn("could not hear", f["message_for"]["description"])
+        self.assertIn("could not hear", f["callback_requested"]["description"])
+        names = [x["name"] for x in S.post_call_fields()]
+        self.assertEqual(names[-1], "automated_call", "added last; no existing field moves")

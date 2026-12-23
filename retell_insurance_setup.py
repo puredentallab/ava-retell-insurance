@@ -123,6 +123,9 @@ PROFILES = {
                      "example holiday hours or an address) or the "
                      "caller left before getting an answer.",
                  "message_taken":
+                     "False for an automated call (automated_call is true). True when the agent "
+                     "could not hear the caller and said \"Our team will call you back at this "
+                     "number\" (the caller ID): that is a callback for the insurance team. "
                      "True whenever the agent collected the caller's details for a follow-up "
                      "(at least a name or a callback number), for anyone: the insurance team, "
                      "the treatment coordinator, the surgical coordinator or the front desk. "
@@ -131,6 +134,10 @@ PROFILES = {
                      "office, a lab or a vendor, or who said they cannot be called back); "
                      "for those, callback_requested is false. "
                      "False if no details were collected.",
+                 "callback_number":
+                     "Callback phone number confirmed on the call, digits only. Empty if not "
+                     "given, including when the agent could not hear the caller and said the "
+                     "team will call back at this number (the caller ID is used then).",
                  "callback_preference":
                      "text or call only if the caller volunteered a preference on their "
                      "own; otherwise not_asked. The agent never asks how the caller wants "
@@ -154,7 +161,10 @@ PROFILES = {
                      "an insurance or cost question and another request, and the caller did not "
                      "ask for a person by name, choose the team for the insurance or cost "
                      "question. A caller returning a call from the office (a returned or "
-                     "missed call, 'you called me') -> insurance_team. none: no message was taken.",
+                     "missed call, 'you called me') -> insurance_team. A caller the agent could "
+                     "not hear, when it said \"Our team will call you back at this number\" -> "
+                     "insurance_team. none: no message was taken, including every automated "
+                     "call.",
                  "insurance_question":
                      "The caller's question in one or two sentences; for a front desk message, "
                      "the caller's request. If the caller asked for a person by name, start with "
@@ -173,7 +183,11 @@ PROFILES = {
                      "A caller returning a call from the office: start with 'Returning a call "
                      "from the office', then anything the caller volunteered (who called, why), "
                      "for example 'Returning a call from the office; thinks it was about her "
-                     "Aetna claim.'",
+                     "Aetna claim.' "
+                     "A caller the agent could not hear, when it said \"Our team will call you "
+                     "back at this number\": exactly 'Could not hear the caller, please call "
+                     "back'. An automated call: 'Automated call', then what it was in a few "
+                     "words, for example 'Automated call: survey recording.'",
                  "carrier":
                      "Insurance carrier and plan the caller asked about, including a plan or "
                      "program name the caller gave in answer to the employer or union question "
@@ -206,10 +220,21 @@ PROFILES = {
              # often transcribed as "next" in answer to the text-or-call question.
              "boosted_extra": ["text"],
              "post_call_extra": [
+                 # 2026-12-23: robocalls, surveys and keypad menus post already closed.
+                 ("answered_from_knowledge_base",
+                  {"type": "boolean", "name": "automated_call",
+                   "description": "True only if the other side was clearly a recording or an "
+                                  "automated system, not a person: a survey, a \"press or say\" "
+                                  "or keypad menu, a sales robocall, or the same scripted line "
+                                  "repeated, and the agent ended the call without a message. "
+                                  "No callback is needed for it. False for any real person, "
+                                  "including one who was hard to hear."}),
                  ("message_taken",
                   {"type": "boolean", "name": "callback_requested",
                    "description": "True if the message asks for someone to call or text the "
-                                  "caller back. False for an information-only message: the "
+                                  "caller back, including a caller the agent could not hear "
+                                  "when it said the team will call back at this number. False "
+                                  "for an automated call. False for an information-only message: the "
                                   "caller only passed on information (for example an insurance "
                                   "company representative, another office, a lab or a vendor), "
                                   "said they cannot be called back, or did not want a callback. "
