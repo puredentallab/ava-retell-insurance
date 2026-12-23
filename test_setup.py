@@ -216,7 +216,8 @@ class TestFirstV12CallFixes(unittest.TestCase):
         self.assertNotIn("declined to leave details may hear", self.prompt)
 
     def test_neutral_line_never_after_in_network_answer(self):
-        self.assertIn("never after \"Yes, we participate with...\"", self.prompt)
+        self.assertIn('never in a call where you said "Yes, we participate with...", not in the same '
+                      'turn and not later', self.prompt)
         for line in spoken_lines(self.prompt):
             if "We participate" in line:
                 self.assertNotIn("Our team will go over your plan and your options", line)
@@ -415,8 +416,11 @@ class TestLivePersonOnly(unittest.TestCase):
 
     def test_no_intake_for_a_person_only_caller(self):
         self.assertIn("no office, date of birth, insurance, employer, card or group number questions, "
-                      "unless they ask an insurance question or volunteer that they want their plan "
-                      "checked", self.sec)
+                      "whatever the reason is", self.sec)
+        self.assertIn('A reason such as "benefits", "my insurance", "coverage" or a claim is not that '
+                      "question: close after the reason, with no network statement", self.sec)
+        self.assertIn("for a caller who asked only for a person, skip the office and date of birth "
+                      "questions in item 2 there", self.sec)
 
     def test_interruptions_during_the_line(self):
         self.assertIn('"How much?"', self.sec)
@@ -462,10 +466,14 @@ class TestFewerAcknowledgements(unittest.TestCase):
         self.assertIsNotNone(ACK_OPENER.match("Thanks. What's your date of birth?"))
 
     def test_the_rule(self):
-        self.assertIn("By default, no acknowledgment at all", self.p)
-        self.assertIn("never two turns in a row that start with one", self.p)
-        self.assertIn('Every opener counts: "Got it", "Okay", "Alright", "Perfect", "Great", "Sure", '
-                      '"Thanks" and "Thank you"', self.p)
+        # 2026-12-23: no opener before a question at all (was: at most one).
+        self.assertIn('A question never starts with "Got it", "Okay", "Alright", "Perfect", "Great" '
+                      'or "Sure", and never with "Thanks" or "Thank you"', self.p)
+        self.assertIn("Ask each question directly", self.p)
+        for gone in ("At most one short acknowledgment", "By default, no acknowledgment at all",
+                     'at most a "Got it."', "acknowledge briefly or not at all",
+                     "Use natural transitions", '"Sure, billing."'):
+            self.assertNotIn(gone, self.p)
         self.assertNotIn('use a single word such as "Okay" or "Got it"', self.p)
         self.assertNotIn('"Okay. Thank you for calling Pure Dental. Goodbye."', self.p)
 
@@ -579,3 +587,46 @@ class TestRecordingsAndCannotHear(unittest.TestCase):
         self.assertIn("could not hear", f["callback_requested"]["description"])
         names = [x["name"] for x in S.post_call_fields()]
         self.assertEqual(names[-1], "automated_call", "added last; no existing field moves")
+
+
+class TestNoOpenersAndPersonOnly(unittest.TestCase):
+    """2026-12-23: questions never start with an opener; benefits/coverage is
+    not a network question; person-only callers get no office question; no
+    filler before hours."""
+
+    FORBIDDEN = re.compile(r"^(Got it|Okay|OK|Alright|All right|Perfect|Great|Sure)\b", re.I)
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.p = S.PROMPT.read_text()
+        self.ex = self.p[self.p.index("## Example of the pacing to follow"):]
+
+    def test_no_example_question_starts_with_an_opener(self):
+        for line in self.ex.splitlines():
+            if line.startswith("You: ") and "?" in line:
+                self.assertIsNone(self.FORBIDDEN.match(line[5:]), line)
+
+    def test_the_third_example_has_no_opener_at_all(self):
+        third = self.ex[self.ex.index("A third example"):]
+        you = [l[5:] for l in third.splitlines() if l.startswith("You: ")]
+        self.assertGreaterEqual(len(you), 4)
+        for line in you:
+            self.assertIsNone(ACK_OPENER.match(line), line)
+            self.assertFalse(line.startswith("No problem"), line)
+        self.assertIn("What's it regarding?", you)
+        self.assertFalse(any("office" in l.lower() or "date of birth" in l.lower() for l in you))
+
+    def test_no_got_it_left_in_the_prompt_except_the_rule(self):
+        self.assertEqual(self.p.count('"Got it"'), 1)
+        self.assertNotIn('"Got it."', self.p)
+
+    def test_benefits_or_coverage_is_not_a_network_question(self):
+        self.assertIn('A reason such as "benefits", "my insurance", "my coverage", "coverage" or "a '
+                      'question about my plan" is not asking whether we take their plan: make no '
+                      'network statement at all, neither "Yes, we participate with..." nor the '
+                      "no-network-statement line", self.p)
+
+    def test_hours_start_with_the_hours(self):
+        self.assertIn("Start an hours answer with the hours themselves", self.p)
+        self.assertIn('Never start it with "Well," "So," "Okay," or any other filler.', self.p)
+        self.assertIn('Never start a turn with a filler word such as "Well,"', self.p)
