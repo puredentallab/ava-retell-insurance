@@ -162,10 +162,8 @@ class TestAgreedWording(unittest.TestCase):
         self.assertGreaterEqual(self.prompt.count("{{current_time_America/New_York}}"), 2)
 
     def test_live_person_lines(self):
-        for s in ("\"I'm sorry, our insurance team is with other patients right now. One of them will "
-                  "call you back as soon as they can. Can I get your name?\"",
-                  "\"I'm sorry, our insurance team is out of the office right now. One of them will "
-                  "call you back as soon as they can. Can I get your name?\"",
+        for s in ("\"Our insurance team is out of the office, but they'll call you back. "
+                  "Can I get your name?\"",
                   "\"It's so the team knows who to call back.\"",
                   '"Our team may have been trying to reach you. Can I get your name?"'):
             self.assertEqual(self.prompt.count(s), 1, s)
@@ -307,7 +305,7 @@ class TestReviewFixesDec18(unittest.TestCase):
         self.assertIn('"No problem." is only for a decline or a hesitation', self.p)
 
     def test_no_stacked_promise_and_no_transition_after_the_live_line(self):
-        self.assertIn('never starts with "One of them will call you back as soon as they can."', self.p)
+        self.assertIn('never starts with "They\'ll call you back as soon as they can."', self.p)
         self.assertIn("After the live-person line, every later answer goes straight to the next question",
                       self.p)
 
@@ -536,10 +534,10 @@ class TestHolidays(unittest.TestCase):
 
     def test_live_person_line_is_out_of_office_all_day_on_a_holiday(self):
         self.assertIn("8 AM to 7 PM, except the holidays under Office hours and addresses, say "
-                      "\"I'm sorry, our insurance team is with other patients right now.", self.live)
+                      "\"Our insurance team is with other patients, but they'll call you back.", self.live)
         self.assertIn("and all day on Christmas Day, December 25, 2026, and New Year's Day, "
-                      "January 1, 2027, say \"I'm sorry, our insurance team is out of the office "
-                      "right now.", self.live)
+                      "January 1, 2027, say \"Our insurance team is out of the office, but "
+                      "they'll call you back.", self.live)
 
 
 class TestRecordingsAndCannotHear(unittest.TestCase):
@@ -630,3 +628,52 @@ class TestNoOpenersAndPersonOnly(unittest.TestCase):
         self.assertIn("Start an hours answer with the hours themselves", self.p)
         self.assertIn('Never start it with "Well," "So," "Okay," or any other filler.', self.p)
         self.assertIn('Never start a turn with a filler word such as "Well,"', self.p)
+
+
+class TestShortLivePersonLine(unittest.TestCase):
+    """2026-12-23 (agreed with the owner): the live-person line is shorter,
+    with no apology, and the repeat-request line is "They'll call you back
+    as soon as they can." at most once."""
+
+    IN_HOURS = ("\"Our insurance team is with other patients, but they'll call you back. "
+                "Can I get your name?\"")
+    OUT = ("\"Our insurance team is out of the office, but they'll call you back. "
+           "Can I get your name?\"")
+
+    def setUp(self):
+        S.set_profile("prod")
+        self.p = S.PROMPT.read_text()
+        i = self.p.index("## Requests for a live person")
+        self.live = self.p[i:self.p.index("\n## ", i + 5)]
+
+    def test_the_two_lines_and_when(self):
+        self.assertIn("8 AM to 7 PM, except the holidays under Office hours and addresses, say "
+                      + self.IN_HOURS, self.live)
+        self.assertIn("all day on Christmas Day, December 25, 2026, and New Year's Day, "
+                      "January 1, 2027, say " + self.OUT, self.live)
+        self.assertEqual(self.p.count(self.OUT), 1)
+
+    def test_nothing_before_or_after_and_no_apology(self):
+        self.assertIn('Say the line exactly as written and add nothing before or after it: '
+                      'no "I\'m sorry", no acknowledgment and no extra sentence', self.live)
+        self.assertIn('The live-person line has no apology', self.p)
+        for old in ("I'm sorry, our insurance team", "right now. One of them",
+                    "One of them will call you back", "This apology is the one",
+                    'the "I\'m sorry" in that line is the one apology'):
+            self.assertNotIn(old, self.p, old)
+
+    def test_name_already_given_asks_the_next_item(self):
+        self.assertIn('If you already have their full name, replace "Can I get your name?" with '
+                      'the next needed item', self.live)
+
+    def test_repeat_request_line(self):
+        line = '"They\'ll call you back as soon as they can."'
+        self.assertIn('say only ' + line + ' and go on with your next required item in the same '
+                      'turn; say this short line at most once per call.', self.live)
+        self.assertIn('Otherwise say ' + line + ' if you have not said that short line yet', self.p)
+
+    def test_example_call_uses_the_new_line(self):
+        ex = self.p[self.p.index("A third example"):]
+        self.assertIn("You: Our insurance team is with other patients, but they'll call you back. "
+                      "Can I get your name?\nCaller:", ex)
+        self.assertNotIn("sorry", ex.lower())
